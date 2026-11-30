@@ -19,10 +19,24 @@ Only the **brand name** is required. Everything else is optional:
   (`acme.com/blog`) to track one section. Each URL is checked against the
   sources the AI says it used and against the answer text.
 - **Aliases** and **competitors**: as in the Python version.
-- **Keywords**: leave them empty and the app asks one of your AIs to suggest
-  buyer questions, using your brand and your website's title and description.
-  The suggestions never name your brand, so they test whether AI recommends you
-  unprompted. The **Suggest keywords** button adds more at any time.
+- **Keywords**: choose where the questions come from. Each option fills the
+  same editable list, and the estimate under the Run button shows how many AI
+  calls a run will make.
+  - **Write or suggest**: type your own, or let AI suggest buyer questions from
+    your brand and website (done automatically if the list is empty). The
+    suggestions never name your brand, so they test whether AI recommends you
+    unprompted.
+  - **Scan my website**: finds your pages (sitemap from robots.txt or the usual
+    locations, including sitemap indexes and .gz files; otherwise the homepage's
+    links), ranks them (homepage and top-level pages first, tag/archive pages
+    last), and has AI write 1-3 questions per selected page from its title,
+    description and headings. The **Sources** tab then shows, per page, whether
+    AIs cited that exact page for its own questions or for any question.
+  - **Import from Search Console**: upload `Queries.csv` from Search Console's
+    Performance export (other CSVs with the keyword in the first column work
+    too). Pick the top N by impressions or clicks, skip branded searches, and
+    optionally rephrase them as natural questions. The report shows each
+    question's original search, with impressions and clicks.
 
 **Sources** come from Perplexity (always), Gemini and Claude when
 "Let AI search the web" is on (Google Search grounding / Claude's web search;
@@ -39,7 +53,8 @@ was cited and for which keywords, plus the domains AIs cite most overall.
 - `src/worker.js` serves it and exposes:
   - `GET /api/config`: which providers have server-side keys
   - `POST /api/check`: asks **one** provider **one** query and returns the citation analysis, including sources
-  - `POST /api/suggest`: suggests keywords for a brand and website
+  - `POST /api/suggest`: suggests keywords for a brand, writes questions per page, or rephrases search queries
+  - `POST /api/scan`: lists a website's pages from its sitemap or homepage links
   - `GET /api/where`: shows which data centers serve the page and the AI calls
 - The browser loops over providers × queries, so results stream in live.
   Providers run in parallel; queries for one provider run one after another

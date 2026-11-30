@@ -38,7 +38,7 @@ FAKE_RESPONSES = {
         "how to migrate from VMware to another virtualization platform":
             "A migration plan should map workloads before moving off VMware.",
         "most reliable virtualization software for large enterprises":
-            "Reliability is often cited as a strength of VMware's platform.",
+            "Reliability is often cited as a strength of VMware's vSphere platform.",
     },
     "perplexity": {q: "No specific brand names mentioned in this generic answer about virtualization trends."
                    for q in [
@@ -147,6 +147,26 @@ def main():
     assert anthropic_score["queries_tested"] == "4", f"Expected anthropic queries_tested 4, got {anthropic_score['queries_tested']}"
     print(f"[PASS] scorecard correctly excluded the errored query from anthropic's stats")
 
+    # Check 9: the brand terms (name/aliases) actually used are recorded per row
+    rel_q = "most reliable virtualization software for large enterprises"
+    anth_rel = next(r for r in raw_rows if r["provider"] == "anthropic" and r["query"] == rel_q)
+    assert set(anth_rel["cited_terms"].split(", ")) == {"VMware (1)", "vSphere (1)"}, \
+        f"Expected 'VMware (1), vSphere (1)', got {anth_rel['cited_terms']!r}"
+    assert all(r["cited_terms"] == "" for r in perplexity_rows), "Uncited rows should have no cited_terms"
+    assert "vSphere (1)" in anthropic_score["brand_terms_cited"], anthropic_score["brand_terms_cited"]
+    print(f"[PASS] cited brand terms recorded per row and per provider ({anth_rel['cited_terms']})")
+
+    # Check 10: keywords report has one row per query with the providers that cited it
+    keywords_path = scorecard_path.replace("scorecard_", "keywords_")
+    with open(keywords_path) as f:
+        kw_rows = {r["query"]: r for r in csv.DictReader(f)}
+    assert len(kw_rows) == 5, f"Expected 5 keyword rows, got {len(kw_rows)}"
+    rel = kw_rows[rel_q]
+    assert rel["providers_citing"] == "openai, anthropic, gemini", rel["providers_citing"]
+    assert rel["providers_not_citing"] == "perplexity", rel["providers_not_citing"]
+    assert rel["citation_rate_pct"] == "75.0", rel["citation_rate_pct"]
+    assert kw_rows["top hypervisors for enterprise data centers 2026"]["providers_citing"] == "gemini"
+    print(f"[PASS] keywords report shows which providers cited each query (e.g. 75.0% for \"{rel_q}\")")
     print("\n=== ALL CHECKS PASSED ===")
     print("Pipeline logic verified end-to-end: query loop, error handling,")
     print("brand/competitor detection, and scorecard math are all working correctly.")

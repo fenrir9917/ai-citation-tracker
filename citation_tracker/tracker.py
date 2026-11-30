@@ -7,6 +7,8 @@ Orchestrates the whole run:
   3. Run citation detection on the response
   4. Write a raw results CSV (one row per provider+query)
   5. Write a scorecard CSV (one row per provider, aggregated)
+  6. Write a keywords CSV (one row per query: which providers cited the
+     brand for it, and which brand terms they used)
 """
 
 import csv
@@ -54,6 +56,7 @@ def run_from_config(config: dict, output_dir: str = "reports", sleep_between_cal
     timestamp = datetime.now().strftime("%Y%m%d_%H%M%S")
     raw_path = os.path.join(output_dir, f"raw_results_{timestamp}.csv")
     scorecard_path = os.path.join(output_dir, f"scorecard_{timestamp}.csv")
+    keywords_path = os.path.join(output_dir, f"keywords_{timestamp}.csv")
 
     raw_rows = []
     skipped_providers = []
@@ -84,6 +87,7 @@ def run_from_config(config: dict, output_dir: str = "reports", sleep_between_cal
                     "mention_count": "",
                     "first_position_pct": "",
                     "competitors_mentioned": "",
+                    "cited_terms": "",
                     "snippet": str(e)[:200],
                     "response_length_chars": "",
                 }
@@ -107,10 +111,12 @@ def run_from_config(config: dict, output_dir: str = "reports", sleep_between_cal
 
     _write_raw_csv(raw_path, raw_rows)
     _write_scorecard_csv(scorecard_path, raw_rows, providers_enabled)
+    _write_keywords_csv(keywords_path, raw_rows, queries)
 
     print("\n=== DONE ===")
     print(f"Raw results:  {raw_path}")
     print(f"Scorecard:    {scorecard_path}")
+    print(f"Keywords:     {keywords_path}")
     if skipped_providers:
         print(f"Skipped (no API key): {', '.join(skipped_providers)}")
 
@@ -120,7 +126,7 @@ def run_from_config(config: dict, output_dir: str = "reports", sleep_between_cal
 def _write_raw_csv(path: str, rows: list):
     fieldnames = [
         "timestamp", "provider", "query", "brand_mentioned", "mention_count",
-        "first_position_pct", "competitors_mentioned", "snippet", "response_length_chars",
+        "first_position_pct", "cited_terms", "competitors_mentioned", "snippet", "response_length_chars",
     ]
     with open(path, "w", newline="", encoding="utf-8") as f:
         writer = csv.DictWriter(f, fieldnames=fieldnames)
@@ -132,7 +138,7 @@ def _write_raw_csv(path: str, rows: list):
 def _write_scorecard_csv(path: str, rows: list, providers_enabled: dict):
     fieldnames = [
         "provider", "queries_tested", "times_cited", "citation_rate_pct",
-        "avg_first_position_pct", "top_competitors_seen",
+        "avg_first_position_pct", "brand_terms_cited", "top_competitors_seen",
     ]
     scorecard_rows = []
 
@@ -159,12 +165,15 @@ def _write_scorecard_csv(path: str, rows: list, providers_enabled: dict):
             f"{name} ({count})" for name, count in sorted(competitor_mentions.items(), key=lambda x: -x[1])[:3]
         )
 
+        brand_terms_cited = _format_counts(_sum_term_counts(cited_rows))
+
         scorecard_rows.append({
             "provider": provider_name,
             "queries_tested": queries_tested,
             "times_cited": times_cited,
             "citation_rate_pct": citation_rate,
             "avg_first_position_pct": avg_position,
+            "brand_terms_cited": brand_terms_cited,
             "top_competitors_seen": top_competitors,
         })
 
@@ -173,3 +182,51 @@ def _write_scorecard_csv(path: str, rows: list, providers_enabled: dict):
         writer.writeheader()
         for row in scorecard_rows:
             writer.writerow(row)
+
+
+def _sum_term_counts(rows: list) -> dict:
+    """Add up the per-row "Term (n), Term (n)" cited_terms strings."""
+    totals = {}
+    for r in rows:
+        for part in (r.get("cited_terms") or "").split(", "):
+            if not part:
+                continue
+            term, _, count = part.rpartition(" (")
+            totals[term] = totals.get(term, 0) + int(count.rstrip(")"))
+    return totals
+
+
+def _format_counts(counts: dict) -> str:
+    return ", ".join(f"{k} ({v})" for k, v in sorted(counts.items(), key=lambda x: -x[1]))
+
+
+def _write_keywords_csv(path: str, rows: list, queries: list):
+    """One row per query (keyword): which providers cited the brand for it,
+    how many total mentions, and which brand terms / competitors appeared."""
+    fieldnames = [
+        "query", "providers_tested", "providers_citing", "providers_not_citing",
+        "citation_rate_pct", "total_mentions", "brand_terms_cited", "competitors_seen",
+    ]
+    with open(path, "w", newline="", encoding="utf-8") as f:
+        writer = csv.DictWriter(f, fieldnames=fieldnames)
+        writer.writeheader()
+        for query in queries:
+            q_rows = [r for r in rows if r["query"] == query and r["brand_mentioned"] != "ERROR"]
+            if not q_rows:
+                continue
+            cited = [r for r in q_rows if r["brand_mentioned"] is True]
+            comp_counts = {}
+            for r in q_rows:
+                for c in (r.get("competitors_mentioned") or "").split(", "):
+                    if c:
+                        comp_counts[c] = comp_counts.get(c, 0) + 1
+            writer.writerow({
+                "query": query,
+                "providers_tested": len(q_rows),
+                "providers_citing": ", ".join(r["provider"] for r in cited),
+                "providers_not_citing": ", ".join(r["provider"] for r in q_rows if r["brand_mentioned"] is not True),
+                "citation_rate_pct": round(len(cited) / len(q_rows) * 100, 1),
+                "total_mentions": sum(int(r["mention_count"] or 0) for r in q_rows),
+                "brand_terms_cited": _format_counts(_sum_term_counts(cited)),
+                "competitors_seen": _format_counts(comp_counts),
+            })

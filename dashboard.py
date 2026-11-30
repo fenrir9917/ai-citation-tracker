@@ -230,8 +230,8 @@ if st.session_state.raw_rows:
                help="How early the brand appears in the response, as % through the text (lower = earlier/more prominent).")
     m5.metric("Errors", error_count, delta=None if error_count == 0 else "check Errors tab", delta_color="inverse")
 
-    tab_overview, tab_queries, tab_competitors, tab_trend, tab_raw, tab_errors = st.tabs(
-        ["Overview", "Query Breakdown", "Competitors", "Trend", "Raw Data", "Errors"]
+    tab_overview, tab_queries, tab_keywords, tab_competitors, tab_trend, tab_raw, tab_errors = st.tabs(
+        ["Overview", "Query Breakdown", "Keywords", "Competitors", "Trend", "Raw Data", "Errors"]
     )
 
     # --- Overview: citation rate by provider ---
@@ -282,13 +282,82 @@ if st.session_state.raw_rows:
 
             st.dataframe(
                 view[["provider", "query", "brand_mentioned", "mention_count",
-                      "first_position_pct", "competitors_mentioned", "response_length_chars"]]
+                      "first_position_pct", "cited_terms", "competitors_mentioned", "response_length_chars"]]
                 .rename(columns={
                     "provider": "Provider", "query": "Query", "brand_mentioned": "Cited",
                     "mention_count": "Mentions", "first_position_pct": "First Position %",
-                    "competitors_mentioned": "Competitors Mentioned", "response_length_chars": "Response Length",
+                    "cited_terms": "Brand Terms Cited", "competitors_mentioned": "Competitors Mentioned", "response_length_chars": "Response Length",
                 }),
                 use_container_width=True, hide_index=True,
+            )
+        else:
+            st.info("No successful queries yet.")
+
+    # --- Keywords: which queries got the brand cited, by whom, with which terms ---
+    with tab_keywords:
+        if not valid.empty:
+            def _term_counts(series):
+                totals = {}
+                for cell in series.dropna():
+                    for part in str(cell).split(", "):
+                        if part:
+                            term, _, n = part.rpartition(" (")
+                            totals[term] = totals.get(term, 0) + int(n.rstrip(")"))
+                return totals
+
+            def _fmt(counts):
+                return ", ".join(f"{k} ({v})" for k, v in sorted(counts.items(), key=lambda x: -x[1]))
+
+            # Keyword x provider matrix
+            matrix = valid.pivot_table(
+                index="query", columns="provider", values="brand_mentioned", aggfunc="max"
+            )
+            provider_cols = list(matrix.columns)
+            kw = matrix.map(lambda v: "—" if pd.isna(v) else ("✅" if v else "❌")).reset_index()
+            per_query = valid.groupby("query")
+            rate = (per_query["brand_mentioned"].mean() * 100).round(1)
+            kw["Citation Rate %"] = kw["query"].map(rate)
+            kw["Mentions"] = kw["query"].map(
+                per_query["mention_count"].apply(lambda s: int(pd.to_numeric(s, errors="coerce").fillna(0).sum()))
+            )
+            kw["Brand Terms Cited"] = kw["query"].map(
+                per_query["cited_terms"].apply(lambda s: _fmt(_term_counts(s)))
+            )
+            kw["Competitors Seen"] = kw["query"].map(
+                per_query["competitors_mentioned"].apply(
+                    lambda s: _fmt({c: n for c, n in pd.Series(
+                        [c for cell in s.dropna() for c in str(cell).split(", ") if c]
+                    ).value_counts().items()})
+                )
+            )
+            kw = kw.sort_values("Citation Rate %", ascending=False).rename(columns={"query": "Keyword / Query"})
+
+            cited_kw = int((kw["Citation Rate %"] > 0).sum())
+            k1, k2, k3 = st.columns(3)
+            k1.metric("Keywords cited", f"{cited_kw} / {len(kw)}",
+                      help="Queries where at least one provider mentioned your brand.")
+            k2.metric("Cited by every provider", int((kw["Citation Rate %"] == 100).sum()))
+            k3.metric("Never cited", int((kw["Citation Rate %"] == 0).sum()),
+                      help="Content gaps: no AI platform mentioned you for these.")
+
+            st.subheader("Which keywords cite your brand, and where")
+            st.dataframe(
+                kw[["Keyword / Query"] + provider_cols + ["Citation Rate %", "Mentions", "Brand Terms Cited", "Competitors Seen"]],
+                use_container_width=True, hide_index=True,
+                column_config={"Citation Rate %": st.column_config.ProgressColumn(
+                    "Citation Rate %", min_value=0, max_value=100, format="%.1f%%")},
+            )
+
+            terms = _term_counts(valid["cited_terms"])
+            if terms:
+                st.subheader("Brand terms the AI used")
+                st.caption("Which of your brand name / aliases appeared in the answers, and how often.")
+                st.bar_chart(pd.DataFrame(sorted(terms.items(), key=lambda x: -x[1]),
+                                          columns=["Term", "Mentions"]).set_index("Term"))
+
+            st.download_button(
+                "Download keywords report (CSV)", kw.to_csv(index=False),
+                file_name="keywords_report.csv", mime="text/csv",
             )
         else:
             st.info("No successful queries yet.")

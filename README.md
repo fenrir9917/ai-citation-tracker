@@ -2,9 +2,12 @@
 
 Tracks whether your brand gets **cited/mentioned by AI platforms** (ChatGPT, Claude, Perplexity, Gemini) when people ask relevant questions — and which competitors show up instead. Built for GEO (Generative Engine Optimization) work: this is the "rank tracker" equivalent for the AI-search era.
 
-Output: two CSV files per run —
-- **raw_results.csv** — every query x provider combination, with mention count, position, snippet
+Output: three CSV files per run —
+- **raw_results.csv** — every query x provider combination, with mention count, position, which brand terms were cited, snippet
 - **scorecard.csv** — aggregated citation rate per provider, so you can say "we're cited in 60% of Perplexity answers but 0% of ChatGPT answers"
+- **keywords.csv** — one row per query/keyword: which providers cited you for it, citation rate, and which brand terms (name or aliases) the AI actually used
+
+**Want it in the cloud?** The [`cloudflare/`](cloudflare/) folder has the same dashboard as a Cloudflare Worker: deploy it with `npx wrangler deploy` and get a public URL. See [cloudflare/README.md](cloudflare/README.md).
 
 ---
 
@@ -86,6 +89,8 @@ This opens `http://localhost:8501` in your browser. From there:
      tested, times cited, avg. first position, plus a citation-rate-by-
      provider chart
    - **Query Breakdown** — sortable/filterable table, one row per query
+   - **Keywords** — which keywords got you cited, by which provider (✅/❌ grid),
+     citation rate per keyword, and which brand terms/aliases the AI used
    - **Competitors** — mention counts and share-of-voice vs your brand
    - **Trend** — citation rate over time, built automatically from every
      past run's scorecard CSV in `reports/` (run it weekly to build history)
@@ -103,7 +108,7 @@ If you'd rather run it headless (e.g. from a cron job or CI), edit
 python run_tracker.py
 ```
 
-You'll see live progress in the terminal as it queries each provider. When done, check the `reports/` folder for two new timestamped CSV files.
+You'll see live progress in the terminal as it queries each provider. When done, check the `reports/` folder for three new timestamped CSV files.
 
 **Cost estimate:** with 5 queries × 4 providers = 20 API calls, this typically costs well under $0.10 total on paid providers, and is free if you're only using Gemini's free tier.
 
@@ -113,13 +118,16 @@ You'll see live progress in the terminal as it queries each provider. When done,
 
 Open `sample_output/scorecard_example.csv` to see the format before running your first real pass:
 
-| provider | queries_tested | times_cited | citation_rate_pct | avg_first_position_pct | top_competitors_seen |
-|---|---|---|---|---|---|
-| openai | 5 | 3 | 60.0 | 15.2 | Nutanix (2) |
+| provider | queries_tested | times_cited | citation_rate_pct | avg_first_position_pct | brand_terms_cited | top_competitors_seen |
+|---|---|---|---|---|---|---|
+| openai | 5 | 3 | 60.0 | 15.2 | VMware (4), vSphere (1) | Nutanix (2) |
 
 - **citation_rate_pct** — % of queries where your brand was mentioned at all
 - **avg_first_position_pct** — how early in the response you're mentioned, on average (lower = better; 10% means you're named in the opening lines, 80% means you're an afterthought)
+- **brand_terms_cited** — which of your brand name/aliases the AI used, with count
 - **top_competitors_seen** — who's showing up in the same answers, with count
+
+`keywords.csv` shows, per query, which providers cited you (`providers_citing` / `providers_not_citing`) — the never-cited ones are your content gaps.
 
 `raw_results.csv` has the row-level detail — useful for pulling exact snippets into a slide or report.
 
@@ -133,7 +141,7 @@ Run the included smoke test — it mocks all four providers (no real API calls, 
 python smoke_test.py
 ```
 
-You should see 8 `[PASS]` lines ending in `=== ALL CHECKS PASSED ===`. Re-run this any time you modify the code, before spending real API credits testing against live providers.
+You should see 10 `[PASS]` lines ending in `=== ALL CHECKS PASSED ===`. Re-run this any time you modify the code, before spending real API credits testing against live providers.
 
 ---
 

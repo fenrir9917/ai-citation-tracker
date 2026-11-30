@@ -50,7 +50,7 @@ def query_openai(prompt: str, model: str, api_key: str) -> str:
     }
 
     def _do_call():
-        resp = requests.post(url, headers=headers, json=payload, timeout=60)
+        resp = requests.post(url, headers=headers, json=payload, timeout=150)
         resp.raise_for_status()
         data = resp.json()
         return data["choices"][0]["message"]["content"]
@@ -74,7 +74,7 @@ def query_anthropic(prompt: str, model: str, api_key: str) -> str:
     }
 
     def _do_call():
-        resp = requests.post(url, headers=headers, json=payload, timeout=60)
+        resp = requests.post(url, headers=headers, json=payload, timeout=150)
         resp.raise_for_status()
         data = resp.json()
         text_blocks = [b["text"] for b in data.get("content", []) if b.get("type") == "text"]
@@ -97,7 +97,7 @@ def query_perplexity(prompt: str, model: str, api_key: str) -> str:
     }
 
     def _do_call():
-        resp = requests.post(url, headers=headers, json=payload, timeout=60)
+        resp = requests.post(url, headers=headers, json=payload, timeout=150)
         resp.raise_for_status()
         data = resp.json()
         return data["choices"][0]["message"]["content"]
@@ -107,13 +107,20 @@ def query_perplexity(prompt: str, model: str, api_key: str) -> str:
 
 def query_gemini(prompt: str, model: str, api_key: str) -> str:
     """Query Gemini — proxy for how Google's AI Overviews / Gemini surface
-    answers, since both draw from a similar underlying model family."""
-    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent?key={api_key}"
-    headers = {"Content-Type": "application/json"}
-    payload = {"contents": [{"parts": [{"text": prompt}]}]}
+    answers, since both draw from a similar underlying model family.
+
+    Asks thinking models to keep reasoning short (thinkingLevel "low") so
+    answers come back in seconds; if a model rejects that setting, retries
+    once without it."""
+    url = f"https://generativelanguage.googleapis.com/v1beta/models/{model}:generateContent"
+    headers = {"Content-Type": "application/json", "x-goog-api-key": api_key}
+    base_payload = {"contents": [{"parts": [{"text": prompt}]}]}
+    low_thinking = {"generationConfig": {"thinkingConfig": {"thinkingLevel": "low"}}}
 
     def _do_call():
-        resp = requests.post(url, headers=headers, json=payload, timeout=60)
+        resp = requests.post(url, headers=headers, json={**base_payload, **low_thinking}, timeout=150)
+        if resp.status_code == 400 and "thinking" in resp.text.lower():
+            resp = requests.post(url, headers=headers, json=base_payload, timeout=150)
         resp.raise_for_status()
         data = resp.json()
         parts = data["candidates"][0]["content"]["parts"]
@@ -141,7 +148,7 @@ def query_groq(prompt: str, model: str, api_key: str) -> str:
     }
 
     def _do_call():
-        resp = requests.post(url, headers=headers, json=payload, timeout=60)
+        resp = requests.post(url, headers=headers, json=payload, timeout=150)
         resp.raise_for_status()
         data = resp.json()
         return data["choices"][0]["message"]["content"]
@@ -168,7 +175,7 @@ def query_openrouter(prompt: str, model: str, api_key: str) -> str:
     }
 
     def _do_call():
-        resp = requests.post(url, headers=headers, json=payload, timeout=60)
+        resp = requests.post(url, headers=headers, json=payload, timeout=150)
         resp.raise_for_status()
         data = resp.json()
         return data["choices"][0]["message"]["content"]

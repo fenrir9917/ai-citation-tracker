@@ -10,12 +10,37 @@ brand cited, by which AI, using which brand terms). Detection logic is a
 line-for-line port of `citation_tracker/detector.py`, and gives identical
 results on the smoke-test data.
 
+## What you enter
+
+Only the **brand name** is required. Everything else is optional:
+
+- **Website URLs**: shows whether AI answers cite your pages. A domain
+  (`acme.com`) covers the whole site, including subdomains; add a path
+  (`acme.com/blog`) to track one section. Each URL is checked against the
+  sources the AI says it used and against the answer text.
+- **Aliases** and **competitors**: as in the Python version.
+- **Keywords**: leave them empty and the app asks one of your AIs to suggest
+  buyer questions, using your brand and your website's title and description.
+  The suggestions never name your brand, so they test whether AI recommends you
+  unprompted. The **Suggest keywords** button adds more at any time.
+
+**Sources** come from Perplexity (always), Gemini and Claude when
+"Let AI search the web" is on (Google Search grounding / Claude's web search;
+Claude charges a small fee per search), and OpenAI search models such as
+`gpt-4o-search-preview`. If a model or account can't use web search, the
+check quietly runs without it.
+
+The **Sources** tab lists, for each of your URLs, how often and by which AI it
+was cited and for which keywords, plus the domains AIs cite most overall.
+
 ## How it works
 
 - `public/` is the dashboard (plain HTML/CSS/JS, no build step).
 - `src/worker.js` serves it and exposes:
   - `GET /api/config`: which providers have server-side keys
-  - `POST /api/check`: asks **one** provider **one** query and returns the citation analysis
+  - `POST /api/check`: asks **one** provider **one** query and returns the citation analysis, including sources
+  - `POST /api/suggest`: suggests keywords for a brand and website
+  - `GET /api/where`: shows which data centers serve the page and the AI calls
 - The browser loops over providers × queries, so results stream in live.
   Providers run in parallel; queries for one provider run one after another
   (with the delay you choose) to stay under rate limits.

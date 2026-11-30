@@ -3,6 +3,7 @@
 // Serves the dashboard (public/) and two API routes:
 //   GET  /api/config  -> which providers have server-side keys, whether a password is needed
 //   POST /api/check   -> run ONE (provider, query) pair and return the citation analysis
+//   POST /api/suggest -> suggest keywords/queries for a brand (and its website)
 //   GET  /api/where   -> which Cloudflare data centers handle the page and the AI calls
 //
 // AI provider calls go through a Durable Object pinned to PROVIDER_REGION
@@ -19,12 +20,14 @@
 // public URL can't spend your credits.
 
 import { analyzeResponse } from "./detector.js";
+import { analyzeUrls, parseTarget } from "./urls.js";
+import { suggestQueries } from "./suggest.js";
 import { PROVIDERS } from "./providers.js";
 import { callProvider, proxyLocation, whereAmI } from "./proxy.js";
 
 export { ProviderProxy } from "./proxy.js";
 
-const LIMITS = { query: 1000, term: 200, list: 50, model: 200 };
+const LIMITS = { query: 1000, term: 200, list: 50, model: 200, urls: 20 };
 
 const json = (data, status = 200) =>
   new Response(JSON.stringify(data), {
@@ -85,40 +88,61 @@ async function handleConfig(env) {
   return json({ providers, serverKeys, passwordRequired: enabled });
 }
 
-async function handleCheck(request, env) {
-  let body;
+async function readJson(request) {
   try {
-    body = await request.json();
+    return await request.json();
   } catch {
-    return json({ ok: false, error: "Request body must be JSON." }, 400);
+    return null;
   }
+}
 
+// Validates the fields shared by /api/check and /api/suggest and works out
+// which API key to use. Returns { error: Response } or the parsed values.
+async function commonInputs(request, env, body) {
+  if (!body) return { error: json({ ok: false, error: "Request body must be JSON." }, 400) };
   const provider = body.provider;
-  if (!Object.hasOwn(PROVIDERS, provider)) return json({ ok: false, error: "Unknown provider." }, 400);
-  const query = typeof body.query === "string" ? body.query.trim() : "";
+  if (!Object.hasOwn(PROVIDERS, provider)) return { error: json({ ok: false, error: "Unknown provider." }, 400) };
   const brand = typeof body.brand === "string" ? body.brand.trim().slice(0, LIMITS.term) : "";
-  if (!query || query.length > LIMITS.query) return json({ ok: false, error: `Query must be 1-${LIMITS.query} characters.` }, 400);
-  if (!brand) return json({ ok: false, error: "Brand name is required." }, 400);
+  if (!brand) return { error: json({ ok: false, error: "Brand name is required." }, 400) };
   const model = (typeof body.model === "string" && body.model.trim()) || PROVIDERS[provider].defaultModel;
-  if (model.length > LIMITS.model) return json({ ok: false, error: "Model name too long." }, 400);
-  const aliases = cleanList(body.aliases);
-  const competitors = cleanList(body.competitors);
+  if (model.length > LIMITS.model) return { error: json({ ok: false, error: "Model name too long." }, 400) };
+  const urls = cleanList(body.urls).slice(0, LIMITS.urls);
+  const badUrl = urls.find((u) => !parseTarget(u));
+  if (badUrl) return { error: json({ ok: false, error: `Not a valid website URL: ${badUrl}` }, 400) };
 
-  // If APP_PASSWORD is set, every check needs it (so the URL can't be used
+  // If APP_PASSWORD is set, every call needs it (so the URL can't be used
   // as an open relay, or spend your server-side keys).
-  if (!(await passwordOk(request, env))) return json({ ok: false, error: "Wrong or missing app password." }, 401);
+  if (!(await passwordOk(request, env))) return { error: json({ ok: false, error: "Wrong or missing app password." }, 401) };
 
   // Key from the browser wins; otherwise fall back to the Worker secret.
   let apiKey = request.headers.get("X-Provider-Key") || "";
   if (!apiKey) {
     apiKey = serverKeysEnabled(env) ? env[PROVIDERS[provider].secret] || "" : "";
-    if (!apiKey) return json({ ok: false, error: `No API key for ${provider}. Enter one in the dashboard.` }, 400);
+    if (!apiKey) return { error: json({ ok: false, error: `No API key for ${provider}. Enter one in the dashboard.` }, 400) };
   }
+  return { provider, brand, model, urls, apiKey };
+}
+
+async function handleCheck(request, env) {
+  const body = await readJson(request);
+  const query = typeof body?.query === "string" ? body.query.trim() : "";
+  if (body && (!query || query.length > LIMITS.query)) {
+    return json({ ok: false, error: `Query must be 1-${LIMITS.query} characters.` }, 400);
+  }
+  const c = await commonInputs(request, env, body);
+  if (c.error) return c.error;
+  const { provider, brand, model, urls, apiKey } = c;
+  const aliases = cleanList(body.aliases);
+  const competitors = cleanList(body.competitors);
+  const webSearch = body.webSearch !== false;
 
   const base = { timestamp: body.timestamp || "", provider, query, model };
   try {
-    const text = await callProvider(env, provider, query, model, apiKey);
-    return json({ ok: true, row: { ...base, ...analyzeResponse(text, brand, aliases, competitors), response_text: text } });
+    const { text, sources } = await callProvider(env, provider, query, model, apiKey, { webSearch });
+    return json({
+      ok: true,
+      row: { ...base, ...analyzeResponse(text, brand, aliases, competitors), ...analyzeUrls(text, sources, urls), response_text: text },
+    });
   } catch (e) {
     return json({
       ok: true,
@@ -126,8 +150,21 @@ async function handleCheck(request, env) {
         ...base, brand_mentioned: "ERROR", mention_count: "", first_position_pct: "",
         cited_terms: "", competitors_mentioned: "", snippet: String(e.message || e).slice(0, 300),
         response_length_chars: "", response_text: "",
+        website_cited: "", cited_urls: "", source_count: "", source_urls: "", sources: [],
       },
     });
+  }
+}
+
+async function handleSuggest(request, env) {
+  const body = await readJson(request);
+  const c = await commonInputs(request, env, body);
+  if (c.error) return c.error;
+  try {
+    const queries = await suggestQueries(env, { ...c, aliases: cleanList(body.aliases) });
+    return json({ ok: true, queries });
+  } catch (e) {
+    return json({ ok: false, error: String(e.message || e).slice(0, 300) }, 502);
   }
 }
 
@@ -138,6 +175,10 @@ export default {
     if (url.pathname === "/api/check") {
       if (request.method !== "POST") return json({ ok: false, error: "Use POST." }, 405);
       return handleCheck(request, env);
+    }
+    if (url.pathname === "/api/suggest") {
+      if (request.method !== "POST") return json({ ok: false, error: "Use POST." }, 405);
+      return handleSuggest(request, env);
     }
     if (url.pathname === "/api/where" && request.method === "GET") return handleWhere(request, env);
     if (url.pathname.startsWith("/api/")) return json({ ok: false, error: "Not found." }, 404);

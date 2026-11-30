@@ -20,10 +20,10 @@ export class ProviderProxy {
   async fetch(request) {
     const url = new URL(request.url);
     if (url.pathname === "/where") return Response.json(await whereAmI());
-    const { provider, prompt, model, apiKey } = await request.json();
+    const { provider, prompt, model, apiKey, webSearch } = await request.json();
     try {
-      const text = await queryProvider(provider, prompt, model, apiKey);
-      return Response.json({ ok: true, text });
+      const { text, sources } = await queryProvider(provider, prompt, model, apiKey, { webSearch });
+      return Response.json({ ok: true, text, sources });
     } catch (e) {
       return Response.json({ ok: false, error: String(e.message || e) });
     }
@@ -52,18 +52,18 @@ function stubFor(env, key) {
 }
 
 // Calls a provider through the pinned-region proxy when it's configured,
-// otherwise directly from this Worker.
-export async function callProvider(env, provider, prompt, model, apiKey) {
+// otherwise directly from this Worker. Returns { text, sources }.
+export async function callProvider(env, provider, prompt, model, apiKey, { webSearch = false } = {}) {
   if (!env.PROVIDER_PROXY || env.PROVIDER_REGION === "off") {
-    return queryProvider(provider, prompt, model, apiKey);
+    return queryProvider(provider, prompt, model, apiKey, { webSearch });
   }
   const resp = await stubFor(env, provider).fetch("https://proxy/call", {
     method: "POST",
-    body: JSON.stringify({ provider, prompt, model, apiKey }),
+    body: JSON.stringify({ provider, prompt, model, apiKey, webSearch }),
   });
   const data = await resp.json();
   if (!data.ok) throw new Error(data.error);
-  return data.text;
+  return { text: data.text, sources: data.sources || [] };
 }
 
 export async function proxyLocation(env) {

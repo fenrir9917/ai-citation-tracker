@@ -183,7 +183,7 @@ test("gemini: asks for low thinking, and retries without it if the model rejects
   stubProviders(() => (n++ === 0
     ? new Response('{"error":{"message":"Unknown field thinking_level"}}', { status: 400, statusText: "Bad Request" })
     : Response.json({ candidates: [{ content: { parts: [{ text: "VMware" }] } }] })));
-  const text = await queryProvider("gemini", "q", "gemini-x", "k");
+  const { text } = await queryProvider("gemini", "q", "gemini-x", "k");
   assert.equal(text, "VMware");
   assert.deepEqual(JSON.parse(calls[0].init.body).generationConfig, { thinkingConfig: { thinkingLevel: "low" } });
   assert.equal(JSON.parse(calls[1].init.body).generationConfig, undefined);
@@ -205,4 +205,118 @@ test("timeout: a provider that never answers gives a clear message", async () =>
   } finally {
     clearTimeout(keepAlive);
   }
+});
+
+
+// ---- sources, website citations, web search, keyword suggestions ----
+import { parseQuestions, buildPrompt } from "../src/suggest.js";
+
+test("sources: each provider's citation format is parsed", async () => {
+  stubProviders((url) => {
+    if (url.includes("perplexity")) return Response.json({ choices: [{ message: { content: "Try VMware." } }],
+      search_results: [{ url: "https://www.vmware.com/products", title: "VMware" }], citations: ["https://nutanix.com/a", "https://www.vmware.com/products"] });
+    if (url.includes("anthropic")) return Response.json({ content: [
+      { type: "web_search_tool_result", content: [{ type: "web_search_result", url: "https://proxmox.com", title: "Proxmox" }] },
+      { type: "text", text: "VMware leads", citations: [{ type: "web_search_result_location", url: "https://vmware.com/x", title: "VM" }] },
+      { type: "text", text: " the market." }] });
+    if (url.includes("googleapis")) return Response.json({ candidates: [{ content: { parts: [{ text: "Use vSphere." }] },
+      groundingMetadata: { groundingChunks: [{ web: { uri: "https://vertexaisearch.cloud.google.com/grounding-api-redirect/z", title: "vmware.com" } }] } }] });
+    return Response.json({ choices: [{ message: { content: "VMware", annotations: [{ type: "url_citation", url_citation: { url: "https://blog.vmware.com/p", title: "Blog" } }] } }] });
+  });
+  const run = (provider) => check({ provider, query: "q", urls: ["vmware.com"] }, { "X-Provider-Key": "k" }).then((r) => r.data.row);
+  const px = await run("perplexity");
+  assert.equal(px.source_count, 2);
+  assert.equal(px.website_cited, true);
+  assert.equal(px.cited_urls, "vmware.com (1 source)");
+  const cl = await run("anthropic");
+  assert.equal(cl.response_text, "VMware leads the market.");
+  assert.deepEqual(cl.sources.map((x) => [x.domain, x.yours]), [["proxmox.com", false], ["vmware.com", true]]);
+  const ge = await run("gemini");
+  assert.equal(ge.sources[0].domain, "vmware.com");
+  assert.equal(ge.website_cited, true);
+  const oa = await run("openai");
+  assert.equal(oa.cited_urls, "vmware.com (1 source)");
+});
+
+test("website: cited in the answer text only, and blank when no URLs were given", async () => {
+  stubProviders(() => chat("Docs live at vmware.com/docs."));
+  const withUrl = await check({ provider: "openai", query: "q", urls: ["https://www.vmware.com/"] }, { "X-Provider-Key": "k" });
+  assert.equal(withUrl.data.row.cited_urls, "vmware.com (answer text)");
+  const noUrl = await check({ provider: "openai", query: "q" }, { "X-Provider-Key": "k" });
+  assert.equal(noUrl.data.row.website_cited, "");
+  const bad = await check({ provider: "openai", query: "q", urls: ["not a url"] }, { "X-Provider-Key": "k" });
+  assert.equal(bad.status, 400);
+});
+
+test("web search: on by default for Gemini and Claude, off when asked, dropped if the account can't use it", async () => {
+  stubProviders((url) => url.includes("anthropic")
+    ? Response.json({ content: [{ type: "text", text: "ok" }] })
+    : Response.json({ candidates: [{ content: { parts: [{ text: "ok" }] } }] }));
+  await check({ provider: "gemini", query: "q" }, { "X-Provider-Key": "k" });
+  assert.deepEqual(JSON.parse(calls[0].init.body).tools, [{ google_search: {} }]);
+  await check({ provider: "anthropic", query: "q" }, { "X-Provider-Key": "k" });
+  assert.equal(JSON.parse(calls[1].init.body).tools[0].name, "web_search");
+  await check({ provider: "gemini", query: "q", webSearch: false }, { "X-Provider-Key": "k" });
+  assert.equal(JSON.parse(calls[2].init.body).tools, undefined);
+
+  let n = 0;
+  stubProviders(() => (n++ === 0
+    ? new Response('{"error":{"message":"web search is not enabled for this organization"}}', { status: 400, statusText: "Bad Request" })
+    : Response.json({ content: [{ type: "text", text: "VMware" }] })));
+  const { data } = await check({ provider: "anthropic", query: "q" }, { "X-Provider-Key": "k" });
+  assert.equal(data.row.brand_mentioned, true);
+  assert.equal(JSON.parse(calls[1].init.body).tools, undefined);
+});
+
+test("search models: OpenAI search models get no temperature", async () => {
+  stubProviders(() => chat("ok"));
+  await check({ provider: "openai", query: "q", model: "gpt-4o-search-preview" }, { "X-Provider-Key": "k" });
+  assert.equal(JSON.parse(calls[0].init.body).temperature, undefined);
+  await check({ provider: "openai", query: "q", model: "gpt-4o-mini" }, { "X-Provider-Key": "k" });
+  assert.equal(JSON.parse(calls[1].init.body).temperature, 0.7);
+});
+
+test("check: only the brand name is required", async () => {
+  stubProviders(() => chat("Acme is great."));
+  const r = await worker.fetch(new Request("https://x/api/check", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-Provider-Key": "k" },
+    body: JSON.stringify({ provider: "openai", query: "q", brand: "Acme" }) }), { ASSETS });
+  const d = await r.json();
+  assert.equal(d.row.brand_mentioned, true);
+  assert.equal(d.row.competitors_mentioned, "");
+});
+
+test("suggest: reads the website, asks the AI, returns clean brand-free questions", async () => {
+  stubProviders((url) => url.startsWith("https://acme.test")
+    ? new Response('<html><head><title>Acme &amp; Co | Project tools</title><meta name="description" content="Kanban boards for small teams"></head></html>',
+        { headers: { "content-type": "text/html; charset=utf-8" } })
+    : chat("Here are some questions:\n1. What is the best kanban tool for small teams?\n2. **Trello alternatives for startups?**\n- How do I run sprints in a 5-person team?\n3. Is Acme good?\n4. What is the best kanban tool for small teams?"));
+  const r = await worker.fetch(new Request("https://x/api/suggest", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-Provider-Key": "k" },
+    body: JSON.stringify({ provider: "openai", brand: "Acme", urls: ["https://acme.test"] }) }), { ASSETS });
+  const d = await r.json();
+  assert.deepEqual(d.queries, ["What is the best kanban tool for small teams?", "Trello alternatives for startups?", "How do I run sprints in a 5-person team?"]);
+  const prompt = JSON.parse(calls[1].init.body).messages[0].content;
+  assert.match(prompt, /Website title: Acme & Co \| Project tools/);
+  assert.match(prompt, /Kanban boards for small teams/);
+  assert.equal(JSON.parse(calls[1].init.body).tools, undefined);
+});
+
+test("suggest: works without a website, and fails cleanly on unusable output", async () => {
+  assert.doesNotMatch(buildPrompt("Acme", [], null), /Website/);
+  assert.deepEqual(parseQuestions("Sure!\nQuestions:", "Acme"), []);
+  stubProviders(() => chat("I can't help with that."));
+  const r = await worker.fetch(new Request("https://x/api/suggest", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-Provider-Key": "k" },
+    body: JSON.stringify({ provider: "openai", brand: "Acme" }) }), { ASSETS });
+  assert.equal(r.status, 502);
+});
+
+test("suggest: drops questions naming the brand, an alias or the website's name", async () => {
+  const { siteName } = await import("../src/suggest.js");
+  assert.equal(siteName("https://shop.acme.com/x"), "acme");
+  assert.equal(siteName("acme.co.uk"), "acme");
+  const qs = parseQuestions("Is Acme good?\nAcmeHQ vs others?\nBest tool like AA Pro?\nWhat do acme.com users say?\nBest analytics for stores?\nWhich platform beats Acmecorp?",
+    "Acme Analytics", { aliases: ["AA Pro"], urls: ["https://www.acme.com"] });
+  assert.deepEqual(qs, ["AcmeHQ vs others?", "Best analytics for stores?", "Which platform beats Acmecorp?"]);
 });

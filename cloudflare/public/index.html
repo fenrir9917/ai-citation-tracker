@@ -32,13 +32,19 @@
     <div class="grid-2">
       <div>
         <h2>Brand</h2>
-        <div class="field"><label for="brand">Brand name</label><input id="brand"></div>
-        <div class="field"><label for="aliases">Aliases <span class="muted">(one per line)</span></label><textarea id="aliases" rows="3"></textarea></div>
-        <div class="field"><label for="competitors">Competitors <span class="muted">(one per line)</span></label><textarea id="competitors" rows="5"></textarea></div>
+        <div class="field"><label for="brand">Brand name <span class="req">required</span></label><input id="brand" placeholder="e.g. Acme Analytics" autocomplete="organization"></div>
+        <div class="field"><label for="urls">Website URLs <span class="muted">(optional, one per line)</span></label>
+          <textarea id="urls" rows="2" placeholder="acme.com&#10;acme.com/blog"></textarea>
+          <p class="hint">Shows when AI answers cite these pages as sources. A domain covers the whole site; add a path to track one section.</p></div>
+        <div class="field"><label for="aliases">Aliases <span class="muted">(optional, one per line)</span></label><textarea id="aliases" rows="2" placeholder="Other names people use, e.g. Acme"></textarea></div>
+        <div class="field"><label for="competitors">Competitors <span class="muted">(optional, one per line)</span></label><textarea id="competitors" rows="3" placeholder="Brands AI might recommend instead"></textarea></div>
       </div>
       <div>
-        <h2>Keywords / queries</h2>
-        <div class="field"><label for="queries">Queries to test <span class="muted">(one per line, written the way a buyer would ask)</span></label><textarea id="queries" rows="12"></textarea></div>
+        <h2>Keywords</h2>
+        <div class="field"><label for="queries">Questions to test <span class="muted">(optional, one per line)</span></label>
+          <textarea id="queries" rows="10" placeholder="Leave empty and we'll suggest some from your brand and website.&#10;&#10;Or write them the way a buyer would ask an AI, e.g.&#10;best analytics tool for small online stores"></textarea>
+          <div class="row-gap"><button id="suggest" type="button">✨ Suggest keywords</button><span id="suggest-status" class="small muted" role="status"></span></div>
+        </div>
       </div>
     </div>
   </section>
@@ -51,6 +57,7 @@
         <label for="delay">Delay between calls per provider: <output id="delay-out">1</output>s</label>
         <input id="delay" type="range" min="0" max="10" step="0.5" value="1">
       </div>
+      <label class="check small" title="Lets Gemini (Google Search) and Claude look things up on the web, which is how they cite sources. Perplexity always searches. Claude charges a small extra fee per search."><input type="checkbox" id="web-search" checked> Let AI search the web (needed for source citations)</label>
       <button id="run" class="primary">▶ Run citation check</button>
     </div>
     <div id="run-error" class="alert" hidden></div>

@@ -85,3 +85,11 @@ details summary { cursor: pointer; color: var(--accent); }
 .empty { color: var(--muted); padding: 8px 0; }
 footer { padding: 8px 16px 32px; }
 #panel-keywords td:first-child, #panel-queries td:nth-child(2) { min-width: 240px; }
+.req { font-size: .72rem; font-weight: 600; color: var(--accent); border: 1px solid var(--accent); border-radius: 10px; padding: 0 6px; margin-left: 4px; vertical-align: middle; }
+.hint { margin: 2px 0 0; font-size: .8rem; color: var(--muted); }
+.row-gap { display: flex; gap: 10px; align-items: center; margin-top: 8px; flex-wrap: wrap; }
+.notice { margin-top: 12px; padding: 10px 12px; border-radius: 6px; border: 1px solid var(--accent); }
+.src-yours { font-weight: 600; color: var(--good); }
+.src-list { margin: 4px 0 0; padding-left: 18px; max-width: 60ch; }
+.src-list li { word-break: break-all; }
+td a { color: var(--accent); }

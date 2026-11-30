@@ -7,6 +7,8 @@ Output: three CSV files per run —
 - **scorecard.csv** — aggregated citation rate per provider, so you can say "we're cited in 60% of Perplexity answers but 0% of ChatGPT answers"
 - **keywords.csv** — one row per query/keyword: which providers cited you for it, citation rate, and which brand terms (name or aliases) the AI actually used
 
+**Want it in the cloud?** The [`cloudflare/`](cloudflare/) folder has the same dashboard as a Cloudflare Worker: deploy it with `npx wrangler deploy` and get a public URL. See [cloudflare/README.md](cloudflare/README.md).
+
 ---
 
 ## 1. What you need before starting

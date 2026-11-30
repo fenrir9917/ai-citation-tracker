@@ -320,3 +320,92 @@ test("suggest: drops questions naming the brand, an alias or the website's name"
     "Acme Analytics", { aliases: ["AA Pro"], urls: ["https://www.acme.com"] });
   assert.deepEqual(qs, ["AcmeHQ vs others?", "Best analytics for stores?", "Which platform beats Acmecorp?"]);
 });
+
+// ---- Scan my website / Search Console rephrasing ----
+import { rankPages, parseSitemap } from "../src/scan.js";
+
+const xml = (body) => new Response(body, { headers: { "content-type": "application/xml" } });
+const htmlResp = (body) => new Response(body, { headers: { "content-type": "text/html" } });
+const post = (path, body, headers = {}, env = {}) => worker.fetch(new Request(`https://x${path}`, {
+  method: "POST", headers: { "Content-Type": "application/json", ...headers }, body: JSON.stringify(body) }), { ASSETS, ...env })
+  .then(async (r) => ({ status: r.status, data: await r.json() }));
+
+test("scan: follows robots.txt to a sitemap index, keeps own content pages, ranks them", async () => {
+  stubProviders((url) => {
+    if (url === "https://acme.test/robots.txt") return new Response("User-agent: *\nSitemap: https://acme.test/sitemap_index.xml\n");
+    if (url.endsWith("sitemap_index.xml")) return xml(`<sitemapindex><sitemap><loc>https://acme.test/tag-sitemap.xml</loc></sitemap><sitemap><loc>https://acme.test/page-sitemap.xml</loc></sitemap></sitemapindex>`);
+    if (url.endsWith("page-sitemap.xml")) return xml(`<urlset>
+      <url><loc>https://www.acme.test/blog/how-to-track-cohorts/</loc></url>
+      <url><loc>https://acme.test/pricing</loc></url>
+      <url><loc>https://acme.test/</loc></url>
+      <url><loc>https://acme.test/tag/news/</loc></url>
+      <url><loc>https://acme.test/brochure.pdf</loc></url>
+      <url><loc>https://other.test/x</loc></url>
+      <url><loc><![CDATA[https://acme.test/features?x=1&amp;y=2]]></loc></url></urlset>`);
+    if (url.endsWith("tag-sitemap.xml")) return xml(`<urlset><url><loc>https://acme.test/tag/a/</loc></url></urlset>`);
+    return new Response("nope", { status: 404 });
+  });
+  const { status, data } = await post("/api/scan", { url: "acme.test" });
+  assert.equal(status, 200);
+  assert.equal(data.found, "sitemap");
+  assert.deepEqual(data.pages.map((p) => p.path), ["/", "/pricing", "/blog/how-to-track-cohorts/", "/features?x=1&y=2", "/tag/a/", "/tag/news/"]);
+  // the page sitemap is read before the tag sitemap
+  assert.ok(calls.findIndex((c) => c.url.endsWith("page-sitemap.xml")) < calls.findIndex((c) => c.url.endsWith("tag-sitemap.xml")));
+});
+
+test("scan: no sitemap -> uses links on the homepage; bad URL and unreachable site give clear errors", async () => {
+  stubProviders((url) => url === "https://acme.test/"
+    ? htmlResp(`<a href="/about">About</a> <a href="https://acme.test/guides/setup#top">Guide</a> <a href="https://twitter.com/acme">X</a> <a href="/logo.png">i</a>`)
+    : new Response("", { status: 404 }));
+  const { data } = await post("/api/scan", { url: "https://acme.test" });
+  assert.equal(data.found, "links");
+  assert.deepEqual(data.pages.map((p) => p.path), ["/", "/about", "/guides/setup"]);
+  assert.equal((await post("/api/scan", { url: "not a site" })).status, 422);
+  stubProviders(() => new Response("", { status: 500 }));
+  const down = await post("/api/scan", { url: "https://down.test" });
+  assert.equal(down.status, 422);
+  assert.match(down.data.error, /Couldn't open/);
+});
+
+test("scan: requires the app password when one is set", async () => {
+  assert.equal((await post("/api/scan", { url: "acme.test" }, {}, { APP_PASSWORD: "pw" })).status, 401);
+});
+
+test("scan: helpers", () => {
+  assert.deepEqual(parseSitemap("<urlset><url><loc> https://a.test/x </loc></url></urlset>"), { index: false, urls: ["https://a.test/x"] });
+  assert.deepEqual(rankPages(["https://a.test/b/c", "https://a.test/b", "https://a.test/b/"], "a.test").map((p) => p.path), ["/b", "/b/c"]);
+});
+
+test("suggest pages: reads each page and maps questions back to their page", async () => {
+  stubProviders((url) => {
+    if (url === "https://acme.test/pricing") return htmlResp("<title>Pricing | Acme</title><h1>Simple pricing</h1><h2>Free plan</h2>");
+    if (url === "https://acme.test/blog/cohorts") return htmlResp('<title>Cohort analysis guide</title><meta name="description" content="Track repeat buyers">');
+    if (url === "https://acme.test/broken") return new Response("", { status: 404 });
+    return chat("1|How much do analytics tools cost for a small shop?\n1|Is there a free analytics plan for stores?\n2|How do I run a cohort analysis on repeat buyers?\n2|Is Acme good for cohorts?");
+  });
+  const { status, data } = await post("/api/suggest", { mode: "pages", provider: "openai", brand: "Acme", perPage: 2,
+    pages: ["https://acme.test/pricing", "https://acme.test/broken", "https://acme.test/blog/cohorts"] }, { "X-Provider-Key": "k" });
+  assert.equal(status, 200);
+  assert.deepEqual(data.items.map((i) => [i.page, i.query]), [
+    ["https://acme.test/pricing", "How much do analytics tools cost for a small shop?"],
+    ["https://acme.test/pricing", "Is there a free analytics plan for stores?"],
+    ["https://acme.test/blog/cohorts", "How do I run a cohort analysis on repeat buyers?"],
+  ]);
+  assert.deepEqual(data.unreadable, ["https://acme.test/broken"]);
+  const prompt = JSON.parse(calls.at(-1).init.body).messages[0].content;
+  assert.match(prompt, /Page 1: https:\/\/acme.test\/pricing\n  Title: Pricing \| Acme\n  Headings: Simple pricing \/ Free plan/);
+  assert.match(prompt, /Page 2: https:\/\/acme.test\/blog\/cohorts/);
+  assert.match(prompt, /write 2 question/);
+});
+
+test("suggest rephrase: maps each search query to a question, keeping any the AI skipped", async () => {
+  stubProviders(() => chat("1|What is the best CRM for a small business?\n3|How much does Shopify cost in 2026?"));
+  const { data } = await post("/api/suggest", { mode: "rephrase", provider: "openai", brand: "Acme",
+    keywords: ["crm small business", "acme login", "shopify pricing 2026"] }, { "X-Provider-Key": "k" });
+  assert.deepEqual(data.items, [
+    { keyword: "crm small business", query: "What is the best CRM for a small business?", rephrased: true },
+    { keyword: "acme login", query: "acme login", rephrased: false },
+    { keyword: "shopify pricing 2026", query: "How much does Shopify cost in 2026?", rephrased: true },
+  ]);
+  assert.match(JSON.parse(calls[0].init.body).messages[0].content, /2\|acme login/);
+});

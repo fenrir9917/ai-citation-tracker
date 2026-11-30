@@ -29,23 +29,72 @@
   </section>
 
   <section class="card">
+    <h2>Brand</h2>
     <div class="grid-2">
       <div>
-        <h2>Brand</h2>
         <div class="field"><label for="brand">Brand name <span class="req">required</span></label><input id="brand" placeholder="e.g. Acme Analytics" autocomplete="organization"></div>
         <div class="field"><label for="urls">Website URLs <span class="muted">(optional, one per line)</span></label>
           <textarea id="urls" rows="2" placeholder="acme.com&#10;acme.com/blog"></textarea>
           <p class="hint">Shows when AI answers cite these pages as sources. A domain covers the whole site; add a path to track one section.</p></div>
+      </div>
+      <div>
         <div class="field"><label for="aliases">Aliases <span class="muted">(optional, one per line)</span></label><textarea id="aliases" rows="2" placeholder="Other names people use, e.g. Acme"></textarea></div>
         <div class="field"><label for="competitors">Competitors <span class="muted">(optional, one per line)</span></label><textarea id="competitors" rows="3" placeholder="Brands AI might recommend instead"></textarea></div>
       </div>
-      <div>
-        <h2>Keywords</h2>
-        <div class="field"><label for="queries">Questions to test <span class="muted">(optional, one per line)</span></label>
-          <textarea id="queries" rows="10" placeholder="Leave empty and we'll suggest some from your brand and website.&#10;&#10;Or write them the way a buyer would ask an AI, e.g.&#10;best analytics tool for small online stores"></textarea>
-          <div class="row-gap"><button id="suggest" type="button">✨ Suggest keywords</button><span id="suggest-status" class="small muted" role="status"></span></div>
-        </div>
+    </div>
+  </section>
+
+  <section class="card">
+    <h2>Keywords <span class="muted small">(optional)</span></h2>
+    <p class="hint" style="margin-bottom:12px">The questions to ask each AI. Choose where they come from. Every option fills the list below, which you can edit before running.</p>
+    <div class="seg" role="radiogroup" aria-label="Where keywords come from">
+      <label><input type="radio" name="ksrc" value="write" checked> ✍️ Write or suggest</label>
+      <label><input type="radio" name="ksrc" value="scan"> 🔎 Scan my website</label>
+      <label><input type="radio" name="ksrc" value="gsc"> 📈 Import from Search Console</label>
+    </div>
+
+    <div class="ksrc-panel" data-ksrc="write">
+      <p class="hint">Type your own questions below, or let AI suggest buyer questions from your brand and website. If you leave the list empty, suggestions are made automatically when you run.</p>
+      <div class="row-gap"><button id="suggest" type="button">✨ Suggest keywords</button><span id="suggest-status" class="small muted" role="status"></span></div>
+    </div>
+
+    <div class="ksrc-panel" data-ksrc="scan" hidden>
+      <p class="hint">Finds your pages (from your sitemap, or your homepage's links), then has AI write the questions each page answers. The report then shows, page by page, whether AIs cite that exact page.</p>
+      <div class="row-gap">
+        <input id="scan-url" placeholder="acme.com" aria-label="Website to scan" style="max-width:320px">
+        <button id="scan" type="button">🔎 Find pages</button>
+        <span id="scan-status" class="small muted" role="status"></span>
       </div>
+      <div class="row-gap">
+        <label class="small">Use the top <input id="scan-top" type="number" min="1" max="100" value="10" style="width:64px"> pages</label>
+        <label class="small">Questions per page <select id="scan-per"><option>1</option><option selected>2</option><option>3</option></select></label>
+        <span id="scan-count" class="small muted"></span>
+      </div>
+      <div id="scan-results" hidden>
+        <div class="page-list" id="scan-pages"></div>
+        <div class="row-gap"><button id="scan-generate" type="button" class="secondary">✨ Write questions for selected pages</button><span id="gen-status" class="small muted" role="status"></span></div>
+      </div>
+    </div>
+
+    <div class="ksrc-panel" data-ksrc="gsc" hidden>
+      <p class="hint">Tests what people already search to find you. In Google Search Console, open <strong>Performance → Search results</strong>, click <strong>Export → Download CSV</strong>, unzip it, and choose <strong>Queries.csv</strong> here. Other CSVs with the keyword in the first column work too.</p>
+      <div class="row-gap"><input id="gsc-file" type="file" accept=".csv,text/csv" aria-label="Search Console Queries CSV"><span id="gsc-status" class="small muted" role="status"></span></div>
+      <div id="gsc-options" hidden>
+        <div class="row-gap">
+          <label class="small">Use the top <input id="gsc-top" type="number" min="1" max="200" value="20" style="width:64px"> queries by
+            <select id="gsc-sort"><option value="impressions">impressions</option><option value="clicks">clicks</option></select></label>
+          <span id="gsc-preview" class="small muted"></span>
+        </div>
+        <label class="check small"><input type="checkbox" id="gsc-unbranded" checked> Skip searches containing your brand name (those always mention you)</label>
+        <label class="check small"><input type="checkbox" id="gsc-rephrase" checked> Rephrase as questions people would ask an AI (uses one AI call per 25 queries)</label>
+        <div class="row-gap"><button id="gsc-add" type="button" class="secondary">➕ Add these queries</button><span id="gsc-add-status" class="small muted" role="status"></span></div>
+      </div>
+    </div>
+
+    <div class="field" style="margin-top:14px">
+      <label for="queries">Questions to test <span class="muted">(one per line)</span></label>
+      <textarea id="queries" rows="8" placeholder="Leave empty and we'll fill this in when you run, using the option chosen above.&#10;&#10;Or write them the way a buyer would ask an AI, e.g.&#10;best analytics tool for small online stores"></textarea>
+      <div class="row-gap"><span id="queries-info" class="small muted"></span><button id="queries-clear" type="button" class="link">Clear list</button></div>
     </div>
   </section>
 
@@ -58,7 +107,7 @@
         <input id="delay" type="range" min="0" max="10" step="0.5" value="1">
       </div>
       <label class="check small" title="Lets Gemini (Google Search) and Claude look things up on the web, which is how they cite sources. Perplexity always searches. Claude charges a small extra fee per search."><input type="checkbox" id="web-search" checked> Let AI search the web (needed for source citations)</label>
-      <button id="run" class="primary">▶ Run citation check</button>
+      <div class="run-col"><button id="run" class="primary">▶ Run citation check</button><span id="estimate" class="small muted"></span></div>
     </div>
     <div id="run-error" class="alert" hidden></div>
     <div id="progress" hidden>

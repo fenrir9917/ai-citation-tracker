@@ -3,7 +3,8 @@
 // Serves the dashboard (public/) and two API routes:
 //   GET  /api/config  -> which providers have server-side keys, whether a password is needed
 //   POST /api/check   -> run ONE (provider, query) pair and return the citation analysis
-//   POST /api/suggest -> suggest keywords/queries for a brand (and its website)
+//   POST /api/suggest -> suggest keywords/queries: for a brand, per page of a site, or rephrased search queries
+//   POST /api/scan    -> list the pages of a website (from its sitemap or homepage links)
 //   GET  /api/where   -> which Cloudflare data centers handle the page and the AI calls
 //
 // AI provider calls go through a Durable Object pinned to PROVIDER_REGION
@@ -21,7 +22,8 @@
 
 import { analyzeResponse } from "./detector.js";
 import { analyzeUrls, parseTarget } from "./urls.js";
-import { suggestQueries } from "./suggest.js";
+import { suggestQueries, suggestForPages, rephraseKeywords, MAX_PAGES_PER_CALL, MAX_KEYWORDS_PER_CALL } from "./suggest.js";
+import { scanSite } from "./scan.js";
 import { PROVIDERS } from "./providers.js";
 import { callProvider, proxyLocation, whereAmI } from "./proxy.js";
 
@@ -160,11 +162,33 @@ async function handleSuggest(request, env) {
   const body = await readJson(request);
   const c = await commonInputs(request, env, body);
   if (c.error) return c.error;
+  const ctx = { ...c, aliases: cleanList(body.aliases) };
   try {
-    const queries = await suggestQueries(env, { ...c, aliases: cleanList(body.aliases) });
-    return json({ ok: true, queries });
+    if (body.mode === "pages") {
+      const pages = cleanList(body.pages).slice(0, MAX_PAGES_PER_CALL);
+      if (!pages.length || pages.some((u) => !parseTarget(u))) return json({ ok: false, error: "Send 1-4 valid page URLs." }, 400);
+      const perPage = Math.min(Math.max(parseInt(body.perPage, 10) || 2, 1), 3);
+      return json({ ok: true, ...(await suggestForPages(env, ctx, pages, perPage)) });
+    }
+    if (body.mode === "rephrase") {
+      const keywords = cleanList(body.keywords).slice(0, MAX_KEYWORDS_PER_CALL);
+      if (!keywords.length) return json({ ok: false, error: "No keywords to rephrase." }, 400);
+      return json({ ok: true, items: await rephraseKeywords(env, ctx, keywords) });
+    }
+    return json({ ok: true, queries: await suggestQueries(env, ctx) });
   } catch (e) {
     return json({ ok: false, error: String(e.message || e).slice(0, 300) }, 502);
+  }
+}
+
+async function handleScan(request, env) {
+  if (!(await passwordOk(request, env))) return json({ ok: false, error: "Wrong or missing app password." }, 401);
+  const body = await readJson(request);
+  if (!body || typeof body.url !== "string") return json({ ok: false, error: "Send the website URL to scan." }, 400);
+  try {
+    return json({ ok: true, ...(await scanSite(body.url)) });
+  } catch (e) {
+    return json({ ok: false, error: String(e.message || e).slice(0, 300) }, 422);
   }
 }
 
@@ -179,6 +203,10 @@ export default {
     if (url.pathname === "/api/suggest") {
       if (request.method !== "POST") return json({ ok: false, error: "Use POST." }, 405);
       return handleSuggest(request, env);
+    }
+    if (url.pathname === "/api/scan") {
+      if (request.method !== "POST") return json({ ok: false, error: "Use POST." }, 405);
+      return handleScan(request, env);
     }
     if (url.pathname === "/api/where" && request.method === "GET") return handleWhere(request, env);
     if (url.pathname.startsWith("/api/")) return json({ ok: false, error: "Not found." }, 404);

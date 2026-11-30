@@ -2,6 +2,8 @@
 // Calls /api/check once per (provider, query), then builds the report in the
 // browser. Run history for the Trend tab is kept in this browser.
 
+import { initKeywordSources, autoFill, getOrigin, originText, pagePath } from "./keyword-sources.js";
+
 const FIELDS = ["brand", "urls", "aliases", "competitors", "queries"];
 const STORE = { form: "act-form-v2", keys: "act-keys", history: "act-history" };
 const RAW_COLS = ["timestamp", "provider", "query", "brand_mentioned", "mention_count", "first_position_pct",
@@ -82,6 +84,20 @@ async function init() {
   $("delay").addEventListener("input", () => ($("delay-out").textContent = $("delay").value));
   $("run").addEventListener("click", run);
   $("suggest").addEventListener("click", () => suggest({ manual: true }));
+  initKeywordSources({ readForm, validate, authHeaders, suggestProvider, showError, getCfg: () => cfg });
+  $("queries").addEventListener("input", updateEstimate);
+  $("providers-grid").addEventListener("change", updateEstimate);
+  $("keys-grid").addEventListener("input", updateEstimate); // typing a key ticks its provider
+  updateEstimate();
+}
+
+// Shows how many AI calls a run will make, since scanned sites can produce many questions.
+function updateEstimate() {
+  const q = lines($("queries").value).length;
+  const p = Object.keys(cfg.providers).filter((n) => $(`en-${n}`).checked).length;
+  $("estimate").textContent = !p ? "" : q
+    ? `${q} question${q > 1 ? "s" : ""} × ${p} AI${p > 1 ? "s" : ""} = ${q * p} AI calls`
+    : "Questions are filled in when you run";
 }
 
 function readForm() {
@@ -155,6 +171,7 @@ async function suggest({ manual = false } = {}) {
     const existing = lines($("queries").value);
     const added = data.queries.filter((q) => !existing.some((e) => e.toLowerCase() === q.toLowerCase()));
     $("queries").value = [...existing, ...added].join("\n");
+    $("queries").dispatchEvent(new Event("input"));
     $("suggest-status").textContent = manual
       ? `Added ${added.length} suggestions. Edit or remove any you don't want.`
       : `No keywords given, so ${cfg.providers[provider].label} suggested ${added.length}. Edit them any time.`;
@@ -178,11 +195,21 @@ async function run() {
 
   $("run").disabled = true;
   if (!lines(f.queries).length) {
-    const got = await suggest();
-    if (!got) {
-      $("queries").value = FALLBACK_QUERIES(f.brand).join("\n");
-      $("suggest-status").textContent = "Couldn't get suggestions, so we're using simple brand questions instead. Edit them any time.";
+    const filled = await autoFill();
+    if (filled === false) {
+      // Scan / Search Console couldn't fill the list; their panels say why.
+      $("run").disabled = false;
+      if ($("run-error").hidden) showError("No questions to test yet. See the Keywords section above.");
+      return;
     }
+    if (filled === null) {
+      const got = await suggest();
+      if (!got) {
+        $("queries").value = FALLBACK_QUERIES(f.brand).join("\n");
+        $("suggest-status").textContent = "Couldn't get suggestions, so we're using simple brand questions instead. Edit them any time.";
+      }
+    }
+    $("queries").dispatchEvent(new Event("input"));
     f = readForm();
     persist(f);
   }
@@ -334,9 +361,27 @@ function keywords() {
       brand_terms_cited: fmtCounts(terms),
       competitors_seen: fmtCounts(countList(rows.map((r) => r.competitors_mentioned))),
       byProvider: Object.fromEntries(rows.map((r) => [r.provider, r.brand_mentioned === true])),
+      ...originFields(getOrigin(query)),
     };
   }).filter(Boolean);
 }
+
+function originFields(o) {
+  return {
+    origin: o,
+    origin_type: o ? (o.type === "page" ? "page" : "search_console") : "",
+    origin_page: o?.type === "page" ? o.page : "",
+    origin_search_query: o?.type === "gsc" ? o.keyword : "",
+    impressions: o?.type === "gsc" ? o.impressions : "",
+    clicks: o?.type === "gsc" ? o.clicks : "",
+  };
+}
+
+// Is this source the exact page? (Gemini's redirect links only show the domain, so they can't match.)
+const normPage = (u) => {
+  try { const x = new URL(u); return x.hostname.toLowerCase().replace(/^www\./, "") + x.pathname.replace(/\/+$/, "").toLowerCase() + x.search; }
+  catch { return null; }
+};
 
 function recordHistory() {
   const sc = scorecard();
@@ -471,7 +516,7 @@ function renderQueries() {
     $("q-table").innerHTML = wrapTable(table(
       ["Provider", "Query", "Brand mentioned", "Mentions", "First position %", "Brand terms cited",
         ...(hasUrls() ? ["Website cited", "Your URLs cited"] : []), "Sources", "Competitors mentioned", "Answer"],
-      rows.map((r) => [label(r.provider), r.query, citedCell(r.brand_mentioned), r.mention_count, r.first_position_pct ?? "",
+      rows.map((r) => [label(r.provider), getOrigin(r.query) ? html(`${esc(r.query)}<div class="origin">${esc(originText(getOrigin(r.query)))}</div>`) : r.query, citedCell(r.brand_mentioned), r.mention_count, r.first_position_pct ?? "",
         r.cited_terms, ...(hasUrls() ? [citedCell(r.website_cited), r.cited_urls] : []), sourcesCell(r), r.competitors_mentioned,
         html(r.response_text ? `<details><summary>Show</summary><div style="white-space:pre-wrap;max-width:60ch">${esc(r.response_text)}</div></details>` : "")]),
       { cls: { 3: "num", 4: "num" } }));
@@ -497,7 +542,8 @@ function renderKeywords() {
     <h3>Which keywords mention your brand, and where</h3>
     ${wrapTable(table(
       ["Keyword / query", ...state.providers.map(label), "Mention rate", ...(hasUrls() ? ["Website cited by"] : []), "Mentions", "Brand terms cited", "Competitors seen"],
-      kw.map((k) => [k.query, ...state.providers.map((pr) => tick(k.byProvider[pr])), rateCell(k.citation_rate_pct),
+      kw.map((k) => [k.origin ? html(`${esc(k.query)}<div class="origin">${esc(originText(k.origin))}</div>`) : k.query,
+        ...state.providers.map((pr) => tick(k.byProvider[pr])), rateCell(k.citation_rate_pct),
         ...(hasUrls() ? [k.website_cited_by ? k.website_cited_by.split(", ").map(label).join(", ") : html('<span class="muted">none</span>')] : []),
         k.total_mentions, k.brand_terms_cited, k.competitors_seen]),
       { cls: Object.fromEntries(state.providers.map((_, i) => [i + 1, "center"])) }))}
@@ -506,7 +552,8 @@ function renderKeywords() {
     ${hbars(Object.entries(terms).sort((a, b) => b[1] - a[1]).map(([l, value]) => ({ label: l, value })))}` : ""}
     <div class="downloads"><button id="dl-keywords">Download keywords CSV</button></div>`;
   $("dl-keywords").onclick = () => download(`keywords_${state.timestamp}.csv`, csv(kw, ["query", "providers_tested", "providers_citing",
-    "providers_not_citing", "citation_rate_pct", "website_cited_by", "total_mentions", "brand_terms_cited", "competitors_seen"]));
+    "providers_not_citing", "citation_rate_pct", "website_cited_by", "total_mentions", "brand_terms_cited", "competitors_seen",
+    "origin_type", "origin_page", "origin_search_query", "impressions", "clicks"]));
 }
 
 function renderSources() {
@@ -528,6 +575,27 @@ function renderSources() {
           [...new Set(x.hits.map((r) => label(r.provider)))].join(", ") || html('<span class="muted">none</span>'),
           html(x.hits.length ? `<details><summary>${new Set(x.hits.map((r) => r.query)).size} keyword(s)</summary><ul class="src-list">${[...new Set(x.hits.map((r) => r.query))].map((q) => `<li>${esc(q)}</li>`).join("")}</ul></details>` : '<span class="muted">—</span>')]),
         { cls: { 2: "num", 3: "num" } }))}`;
+  }
+
+  // Pages from "Scan my website": was each page cited, for its own questions or any question?
+  const pageOrigins = [...new Set(state.queries.map(getOrigin).filter((o) => o?.type === "page").map((o) => o.page))];
+  if (pageOrigins.length) {
+    const citesPage = (r, page) => (r.sources || []).some((s) => normPage(s.url) === normPage(page));
+    const per = pageOrigins.map((page) => {
+      const own = v.filter((r) => getOrigin(r.query)?.page === page);
+      const ownHits = own.filter((r) => citesPage(r, page));
+      const anyHits = v.filter((r) => citesPage(r, page));
+      return { page, questions: new Set(own.map((r) => r.query)).size, own: own.length, ownHits, anyHits };
+    }).sort((a, b) => b.anyHits.length - a.anyHits.length || b.ownHits.length - a.ownHits.length);
+    const cited = per.filter((x) => x.anyHits.length).length;
+    out += `<h3>Your pages</h3>
+      <p class="small muted">${cited} of ${per.length} scanned pages were cited at least once. A page counts as cited when an AI lists that exact page as a source;
+      Gemini's links only show the domain, so page-level matches come from Perplexity, Claude and OpenAI.</p>
+      ${wrapTable(table(["Page", "Its questions", "Cited for its own questions", "Cited for any question", "Cited by"],
+        per.map((x) => [html(`<a href="${esc(safeHref(x.page))}" target="_blank" rel="noopener noreferrer">${esc(pagePath(x.page))}</a>`),
+          x.questions, `${x.ownHits.length} of ${x.own} answers`, x.anyHits.length,
+          [...new Set(x.anyHits.map((r) => label(r.provider)))].join(", ") || html('<span class="muted">none</span>')]),
+        { cls: { 1: "num", 3: "num" } }))}`;
   }
 
   if (!withSources.length) {

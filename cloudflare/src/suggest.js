@@ -40,7 +40,12 @@ export async function siteSummary(url) {
     };
     const title = decodeEntities((html.match(/<title[^>]*>([^<]*)<\/title>/i) || [])[1] || "");
     const description = meta("description") || meta("og:description");
-    return title || description ? { title: title.slice(0, 200), description: description.slice(0, 400) } : null;
+    const heading = (tag) => [...html.matchAll(new RegExp(`<${tag}[^>]*>([\\s\\S]*?)<\\/${tag}>`, "gi"))]
+      .map((m) => decodeEntities(m[1].replace(/<[^>]+>/g, " "))).filter((t) => t && t.length < 150);
+    const headings = [...heading("h1").slice(0, 2), ...heading("h2").slice(0, 6)];
+    return title || description || headings.length
+      ? { title: title.slice(0, 200), description: description.slice(0, 400), headings }
+      : null;
   } catch {
     return null;
   }
@@ -90,4 +95,87 @@ export async function suggestQueries(env, { provider, brand, model, urls, apiKey
   const questions = parseQuestions(text, brand, { aliases, urls });
   if (questions.length < 2) throw new Error(`${provider} didn't return usable questions. Try again or type your own.`);
   return questions;
+}
+
+
+// ---- questions per page ("Scan my website") ----
+
+export const MAX_PAGES_PER_CALL = 4;
+
+export function buildPagesPrompt(brand, pages, perPage) {
+  const blocks = pages.map((p, i) => [
+    `Page ${i + 1}: ${p.url}`,
+    p.summary?.title ? `  Title: ${p.summary.title}` : "",
+    p.summary?.description ? `  Description: ${p.summary.description}` : "",
+    p.summary?.headings?.length ? `  Headings: ${p.summary.headings.join(" / ")}` : "",
+  ].filter(Boolean).join("\n"));
+  return [
+    "You help with Generative Engine Optimization (how websites get cited in AI answers).",
+    `Brand: ${brand}`,
+    "",
+    ...blocks,
+    "",
+    `For each page, write ${perPage} question(s) a real person might ask an AI assistant (like ChatGPT or Perplexity)`,
+    "that this page would be a great source for. Write them the way people ask, not as search keywords.",
+    "Do NOT mention the brand name or website in any question.",
+    "Reply with one question per line, starting with the page number and a | character, e.g.",
+    "1|What is the best way to ...?",
+    "No other text.",
+  ].join("\n");
+}
+
+// "2|How do I ...?" lines -> [{ index, query }]. Drops lines naming the brand.
+export function parseNumbered(text, count, brand, opts) {
+  const out = [];
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\s*\**\s*(?:page\s*)?(\d+)\s*\**\s*[|:.)\]-]\s*(.+)$/i);
+    if (!m) continue;
+    const index = parseInt(m[1], 10) - 1;
+    if (index < 0 || index >= count) continue;
+    const [query] = parseQuestions(m[2], brand, opts);
+    if (query) out.push({ index, query });
+  }
+  return out;
+}
+
+export async function suggestForPages(env, { provider, brand, model, apiKey, aliases = [], urls = [] }, pageUrls, perPage) {
+  const pages = await Promise.all(pageUrls.map(async (url) => ({ url, summary: await siteSummary(url) })));
+  const readable = pages.filter((p) => p.summary);
+  if (!readable.length) throw new Error("Couldn't read any of these pages.");
+  const { text } = await callProvider(env, provider, buildPagesPrompt(brand, readable, perPage), model, apiKey, { webSearch: false });
+  const items = parseNumbered(text, readable.length, brand, { aliases, urls: [...urls, ...pageUrls] })
+    .map(({ index, query }) => ({ query, page: readable[index].url, title: readable[index].summary.title || "" }));
+  const unreadable = pages.filter((p) => !p.summary).map((p) => p.url);
+  if (!items.length) throw new Error(`${provider} didn't return usable questions for these pages.`);
+  return { items, unreadable };
+}
+
+// ---- rephrase search queries as questions ("Import from Search Console") ----
+
+export const MAX_KEYWORDS_PER_CALL = 25;
+
+export function buildRephrasePrompt(keywords) {
+  return [
+    "Rewrite each search query below as the natural question a person would type into an AI assistant",
+    "(like ChatGPT or Perplexity). Keep the meaning and any specifics (product types, places, years).",
+    "Keep brand names exactly as written. Reply with one line per query, starting with its number and |, e.g.",
+    "1|What is the best ...?",
+    "No other text.",
+    "",
+    ...keywords.map((k, i) => `${i + 1}|${k}`),
+  ].join("\n");
+}
+
+export async function rephraseKeywords(env, { provider, model, apiKey }, keywords) {
+  const { text } = await callProvider(env, provider, buildRephrasePrompt(keywords), model, apiKey, { webSearch: false });
+  const byIndex = new Map();
+  for (const line of text.split("\n")) {
+    const m = line.match(/^\s*(\d+)\s*[|:.)]\s*(.+)$/);
+    if (!m) continue;
+    const i = parseInt(m[1], 10) - 1;
+    const q = m[2].replace(/\*\*/g, "").replace(/^["']|["']$/g, "").trim();
+    if (i >= 0 && i < keywords.length && q.length >= 5 && q.length <= 250 && !byIndex.has(i)) byIndex.set(i, q);
+  }
+  // Any query the AI skipped is kept as written.
+  return keywords.map((k, i) => ({ keyword: k, query: byIndex.get(i) || k, rephrased: byIndex.has(i) }));
 }

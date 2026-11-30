@@ -10,6 +10,7 @@ const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "
 const lines = (s) => s.split("\n").map((x) => x.trim()).filter(Boolean);
 const ORIGINS_KEY = "act-origins";
 const SOURCE_KEY = "act-ksrc";
+const LANG_KEY = "act-qlang";
 const PAGES_PER_CALL = 4;
 const KEYWORDS_PER_CALL = 25;
 
@@ -74,6 +75,17 @@ export function updateQueriesInfo() {
   const parts = [kinds.page && `${kinds.page} from your pages`, kinds.gsc && `${kinds.gsc} from Search Console`,
     qs.length - kinds.page - kinds.gsc > 0 && `${qs.length - kinds.page - kinds.gsc} written or suggested`].filter(Boolean);
   $("queries-info").textContent = qs.length ? `${qs.length} question${qs.length > 1 ? "s" : ""}${parts.length ? `: ${parts.join(", ")}` : ""}.` : "";
+}
+
+// ---------------------------------------------------------------- question language
+// "en" or "id". Defaults to Indonesian when the browser is set to Indonesian.
+export const getLanguage = () => document.querySelector('input[name="qlang"]:checked')?.value || "en";
+function initLanguage() {
+  const browser = (navigator.language || "").toLowerCase().startsWith("id") ? "id" : "en";
+  const saved = load(LANG_KEY, browser);
+  const radio = document.querySelector(`input[name="qlang"][value="${saved}"]`) || document.querySelector('input[name="qlang"][value="en"]');
+  radio.checked = true;
+  for (const r of document.querySelectorAll('input[name="qlang"]')) r.addEventListener("change", () => save(LANG_KEY, r.value));
 }
 
 // ---------------------------------------------------------------- source picker
@@ -152,7 +164,7 @@ async function generateForPages() {
       const batch = pages.slice(i, i + PAGES_PER_CALL);
       $("gen-status").textContent = `Writing questions for pages ${i + 1}–${i + batch.length} of ${pages.length} with ${api.getCfg().providers[provider].label}…`;
       try {
-        const data = await postJson("/api/suggest", { mode: "pages", provider, model: f.models[provider], brand: f.brand,
+        const data = await postJson("/api/suggest", { mode: "pages", language: getLanguage(), provider, model: f.models[provider], brand: f.brand,
           aliases: lines(f.aliases), urls: lines(f.urls), pages: batch, perPage }, provider);
         added += addQuestions(data.items.map((it) => ({ query: it.query, origin: { type: "page", page: it.page, title: it.title } })));
         failed.push(...(data.unreadable || []));
@@ -291,7 +303,7 @@ async function addGscQueries() {
       $("gsc-add-status").textContent = `Rephrasing ${i + 1}–${i + batch.length} of ${rows.length}…`;
       let items;
       try {
-        const data = await postJson("/api/suggest", { mode: "rephrase", provider, model: f.models[provider], brand: f.brand,
+        const data = await postJson("/api/suggest", { mode: "rephrase", language: getLanguage(), provider, model: f.models[provider], brand: f.brand,
           keywords: batch.map((r) => r.keyword) }, provider);
         items = data.items.map((it, j) => ({ query: it.query, origin: origin(batch[j]) }));
         kept += data.items.filter((it) => !it.rephrased).length;
@@ -330,6 +342,7 @@ export async function autoFill() {
 
 export function initKeywordSources(helpers) {
   api = helpers;
+  initLanguage();
   const saved = load(SOURCE_KEY, "write");
   const radio = document.querySelector(`input[name="ksrc"][value="${saved}"]`);
   if (radio) radio.checked = true;

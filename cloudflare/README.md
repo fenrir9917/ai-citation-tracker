@@ -21,7 +21,10 @@ Only the **brand name** is required. Everything else is optional:
 - **Aliases** and **competitors**: as in the Python version.
 - **Keywords**: choose where the questions come from. Each option fills the
   same editable list, and the estimate under the Run button shows how many AI
-  calls a run will make.
+  calls a run will make. **Question language** (English or Bahasa Indonesia;
+  defaults to your browser's language) sets the language for every generated
+  question: suggested, scanned, and rephrased Search Console queries, which
+  are translated when needed.
   - **Write or suggest**: type your own, or let AI suggest buyer questions from
     your brand and website (done automatically if the list is empty). The
     suggestions never name your brand, so they test whether AI recommends you

@@ -2,7 +2,7 @@
 // Calls /api/check once per (provider, query), then builds the report in the
 // browser. Run history for the Trend tab is kept in this browser.
 
-import { initKeywordSources, autoFill, getOrigin, originText, pagePath } from "./keyword-sources.js";
+import { initKeywordSources, autoFill, getOrigin, originText, pagePath, getLanguage } from "./keyword-sources.js";
 
 const FIELDS = ["brand", "urls", "aliases", "competitors", "queries"];
 const STORE = { form: "act-form-v2", keys: "act-keys", history: "act-history" };
@@ -11,8 +11,11 @@ const RAW_COLS = ["timestamp", "provider", "query", "brand_mentioned", "mention_
   "snippet", "response_length_chars"];
 // Used only if keyword suggestion fails. They name the brand, so citation
 // rates from them will be higher than for unbranded questions.
-const FALLBACK_QUERIES = (b) => [`What is ${b}?`, `Is ${b} any good? Pros and cons`, `What are the best alternatives to ${b}?`,
-  `${b} reviews`, `${b} pricing and plans`];
+const FALLBACK_QUERIES = (b, lang) => (lang === "id"
+  ? [`Apa itu ${b}?`, `Apakah ${b} bagus? Kelebihan dan kekurangannya`, `Apa alternatif terbaik untuk ${b}?`,
+    `Ulasan ${b}`, `Berapa harga dan paket ${b}?`]
+  : [`What is ${b}?`, `Is ${b} any good? Pros and cons`, `What are the best alternatives to ${b}?`,
+    `${b} reviews`, `${b} pricing and plans`]);
 
 const $ = (id) => document.getElementById(id);
 const esc = (v) => String(v ?? "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
@@ -163,7 +166,7 @@ async function suggest({ manual = false } = {}) {
   try {
     const resp = await fetch("/api/suggest", {
       method: "POST", headers: authHeaders(f, provider),
-      body: JSON.stringify({ provider, model: f.models[provider], brand: f.brand, urls: lines(f.urls), aliases: lines(f.aliases) }),
+      body: JSON.stringify({ provider, model: f.models[provider], brand: f.brand, urls: lines(f.urls), aliases: lines(f.aliases), language: getLanguage() }),
     });
     if (resp.status === 401) throw new Error("Wrong app password.");
     const data = await resp.json();
@@ -205,7 +208,7 @@ async function run() {
     if (filled === null) {
       const got = await suggest();
       if (!got) {
-        $("queries").value = FALLBACK_QUERIES(f.brand).join("\n");
+        $("queries").value = FALLBACK_QUERIES(f.brand, getLanguage()).join("\n");
         $("suggest-status").textContent = "Couldn't get suggestions, so we're using simple brand questions instead. Edit them any time.";
       }
     }

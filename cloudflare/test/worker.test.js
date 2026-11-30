@@ -409,3 +409,29 @@ test("suggest rephrase: maps each search query to a question, keeping any the AI
   ]);
   assert.match(JSON.parse(calls[0].init.body).messages[0].content, /2\|acme login/);
 });
+
+// ---- question language ----
+test("language: every generation mode tells the AI which language to write in", async () => {
+  const promptOf = () => JSON.parse(calls.at(-1).init.body).messages[0].content;
+  stubProviders((url) => url.startsWith("https://acme.test")
+    ? htmlResp("<title>Toko analitik</title>")
+    : chat("1|Apa alat analitik terbaik untuk toko online kecil?\n2|Bagaimana cara melacak pelanggan yang kembali?"));
+  const base = { provider: "openai", brand: "Acme" };
+  const h = { "X-Provider-Key": "k" };
+
+  await post("/api/suggest", { ...base, language: "id" }, h);
+  assert.match(promptOf(), /Write every question in Indonesian \(Bahasa Indonesia\) only/);
+  await post("/api/suggest", { ...base, mode: "pages", pages: ["https://acme.test/a"], language: "id" }, h);
+  assert.match(promptOf(), /Indonesian \(Bahasa Indonesia\) only/);
+  await post("/api/suggest", { ...base, mode: "rephrase", keywords: ["best crm"], language: "id" }, h);
+  assert.match(promptOf(), /Indonesian \(Bahasa Indonesia\) only.*Translate queries written in another language/);
+
+  await post("/api/suggest", { ...base, mode: "rephrase", keywords: ["crm murah"], language: "en" }, h);
+  assert.match(promptOf(), /Write every question in English only/);
+  await post("/api/suggest", base, h); // no language -> English
+  assert.match(promptOf(), /Write every question in English only/);
+
+  const bad = await post("/api/suggest", { ...base, language: "fr" }, h);
+  assert.equal(bad.status, 400);
+  assert.match(bad.data.error, /en, id/);
+});

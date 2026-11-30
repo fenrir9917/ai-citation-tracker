@@ -174,3 +174,35 @@ test("where: reports locations and respects the password", async () => {
     headers: { "Content-Type": "application/json", "X-Provider-Key": "k" }, body: JSON.stringify({ ...BRAND, provider: "openai", query: "q" }) }), env);
   assert.equal(r.status, 401);
 });
+
+// ---- slow-model handling ----
+import { queryProvider } from "../src/providers.js";
+
+test("gemini: asks for low thinking, and retries without it if the model rejects the setting", async () => {
+  let n = 0;
+  stubProviders(() => (n++ === 0
+    ? new Response('{"error":{"message":"Unknown field thinking_level"}}', { status: 400, statusText: "Bad Request" })
+    : Response.json({ candidates: [{ content: { parts: [{ text: "VMware" }] } }] })));
+  const text = await queryProvider("gemini", "q", "gemini-x", "k");
+  assert.equal(text, "VMware");
+  assert.deepEqual(JSON.parse(calls[0].init.body).generationConfig, { thinkingConfig: { thinkingLevel: "low" } });
+  assert.equal(JSON.parse(calls[1].init.body).generationConfig, undefined);
+});
+
+test("gemini: other 400s are not retried", async () => {
+  stubProviders(() => new Response('{"error":{"message":"API key not valid"}}', { status: 400, statusText: "Bad Request" }));
+  await assert.rejects(queryProvider("gemini", "q", "m", "k"), /API key not valid/);
+  assert.equal(calls.length, 1);
+});
+
+test("timeout: a provider that never answers gives a clear message", async () => {
+  stubProviders((url, init) => new Promise((_, reject) =>
+    init.signal.addEventListener("abort", () => reject(init.signal.reason))));
+  const keepAlive = setTimeout(() => {}, 5000); // Node's AbortSignal.timeout timer doesn't hold the process open
+  try {
+    await assert.rejects(queryProvider("gemini", "q", "gemini-x", "k", { timeoutMs: 50 }),
+      /No answer from gemini \(gemini-x\) within 0s/);
+  } finally {
+    clearTimeout(keepAlive);
+  }
+});

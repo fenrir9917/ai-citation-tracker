@@ -22,7 +22,7 @@
 
 import { analyzeResponse } from "./detector.js";
 import { analyzeUrls, parseTarget } from "./urls.js";
-import { suggestQueries, suggestForPages, rephraseKeywords, MAX_PAGES_PER_CALL, MAX_KEYWORDS_PER_CALL } from "./suggest.js";
+import { suggestQueries, suggestForPages, rephraseKeywords, MAX_PAGES_PER_CALL, MAX_KEYWORDS_PER_CALL, LANGUAGES, DEFAULT_LANGUAGE } from "./suggest.js";
 import { scanSite } from "./scan.js";
 import { PROVIDERS } from "./providers.js";
 import { callProvider, proxyLocation, whereAmI } from "./proxy.js";
@@ -162,7 +162,11 @@ async function handleSuggest(request, env) {
   const body = await readJson(request);
   const c = await commonInputs(request, env, body);
   if (c.error) return c.error;
-  const ctx = { ...c, aliases: cleanList(body.aliases) };
+  const lang = body.language ?? DEFAULT_LANGUAGE;
+  if (!Object.hasOwn(LANGUAGES, lang)) {
+    return json({ ok: false, error: `Language must be one of: ${Object.keys(LANGUAGES).join(", ")}.` }, 400);
+  }
+  const ctx = { ...c, aliases: cleanList(body.aliases), lang };
   try {
     if (body.mode === "pages") {
       const pages = cleanList(body.pages).slice(0, MAX_PAGES_PER_CALL);

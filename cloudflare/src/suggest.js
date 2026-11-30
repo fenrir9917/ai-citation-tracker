@@ -8,6 +8,13 @@ import { parseTarget } from "./urls.js";
 
 const MAX_PAGE_BYTES = 300_000;
 
+// Languages generated questions can be written in.
+export const LANGUAGES = { en: "English", id: "Indonesian (Bahasa Indonesia)" };
+export const DEFAULT_LANGUAGE = "en";
+const languageName = (lang) => LANGUAGES[lang] || LANGUAGES[DEFAULT_LANGUAGE];
+const languageRule = (lang) =>
+  `Write every question in ${languageName(lang)} only, even if the website or the queries are in another language.`;
+
 function decodeEntities(s) {
   return s.replace(/&amp;/g, "&").replace(/&lt;/g, "<").replace(/&gt;/g, ">")
     .replace(/&quot;/g, '"').replace(/&#39;|&apos;/g, "'").replace(/\s+/g, " ").trim();
@@ -51,7 +58,7 @@ export async function siteSummary(url) {
   }
 }
 
-export function buildPrompt(brand, urls, summary) {
+export function buildPrompt(brand, urls, summary, lang = DEFAULT_LANGUAGE) {
   return [
     "You help with Generative Engine Optimization (how brands show up in AI answers).",
     `Brand: ${brand}`,
@@ -62,6 +69,7 @@ export function buildPrompt(brand, urls, summary) {
     "Write 6 questions a potential customer might type into an AI assistant (like ChatGPT or Perplexity)",
     "when looking for the kind of product or service this brand offers. Mix 'best X for Y', comparison,",
     "and how-to / problem questions. Do NOT mention the brand name or its website in any question.",
+    languageRule(lang),
     "Reply with only the questions, one per line, with no numbering or extra text.",
   ].filter((l) => l !== "").join("\n");
 }
@@ -89,9 +97,9 @@ export function parseQuestions(text, brand, { aliases = [], urls = [] } = {}) {
     .slice(0, 8);
 }
 
-export async function suggestQueries(env, { provider, brand, model, urls, apiKey, aliases = [] }) {
+export async function suggestQueries(env, { provider, brand, model, urls, apiKey, aliases = [], lang = DEFAULT_LANGUAGE }) {
   const summary = urls.length ? await siteSummary(urls[0]) : null;
-  const { text } = await callProvider(env, provider, buildPrompt(brand, urls, summary), model, apiKey, { webSearch: false });
+  const { text } = await callProvider(env, provider, buildPrompt(brand, urls, summary, lang), model, apiKey, { webSearch: false });
   const questions = parseQuestions(text, brand, { aliases, urls });
   if (questions.length < 2) throw new Error(`${provider} didn't return usable questions. Try again or type your own.`);
   return questions;
@@ -102,7 +110,7 @@ export async function suggestQueries(env, { provider, brand, model, urls, apiKey
 
 export const MAX_PAGES_PER_CALL = 4;
 
-export function buildPagesPrompt(brand, pages, perPage) {
+export function buildPagesPrompt(brand, pages, perPage, lang = DEFAULT_LANGUAGE) {
   const blocks = pages.map((p, i) => [
     `Page ${i + 1}: ${p.url}`,
     p.summary?.title ? `  Title: ${p.summary.title}` : "",
@@ -118,6 +126,7 @@ export function buildPagesPrompt(brand, pages, perPage) {
     `For each page, write ${perPage} question(s) a real person might ask an AI assistant (like ChatGPT or Perplexity)`,
     "that this page would be a great source for. Write them the way people ask, not as search keywords.",
     "Do NOT mention the brand name or website in any question.",
+    languageRule(lang),
     "Reply with one question per line, starting with the page number and a | character, e.g.",
     "1|What is the best way to ...?",
     "No other text.",
@@ -138,11 +147,11 @@ export function parseNumbered(text, count, brand, opts) {
   return out;
 }
 
-export async function suggestForPages(env, { provider, brand, model, apiKey, aliases = [], urls = [] }, pageUrls, perPage) {
+export async function suggestForPages(env, { provider, brand, model, apiKey, aliases = [], urls = [], lang = DEFAULT_LANGUAGE }, pageUrls, perPage) {
   const pages = await Promise.all(pageUrls.map(async (url) => ({ url, summary: await siteSummary(url) })));
   const readable = pages.filter((p) => p.summary);
   if (!readable.length) throw new Error("Couldn't read any of these pages.");
-  const { text } = await callProvider(env, provider, buildPagesPrompt(brand, readable, perPage), model, apiKey, { webSearch: false });
+  const { text } = await callProvider(env, provider, buildPagesPrompt(brand, readable, perPage, lang), model, apiKey, { webSearch: false });
   const items = parseNumbered(text, readable.length, brand, { aliases, urls: [...urls, ...pageUrls] })
     .map(({ index, query }) => ({ query, page: readable[index].url, title: readable[index].summary.title || "" }));
   const unreadable = pages.filter((p) => !p.summary).map((p) => p.url);
@@ -154,10 +163,11 @@ export async function suggestForPages(env, { provider, brand, model, apiKey, ali
 
 export const MAX_KEYWORDS_PER_CALL = 25;
 
-export function buildRephrasePrompt(keywords) {
+export function buildRephrasePrompt(keywords, lang = DEFAULT_LANGUAGE) {
   return [
     "Rewrite each search query below as the natural question a person would type into an AI assistant",
     "(like ChatGPT or Perplexity). Keep the meaning and any specifics (product types, places, years).",
+    `${languageRule(lang)} Translate queries written in another language.`,
     "Keep brand names exactly as written. Reply with one line per query, starting with its number and |, e.g.",
     "1|What is the best ...?",
     "No other text.",
@@ -166,8 +176,8 @@ export function buildRephrasePrompt(keywords) {
   ].join("\n");
 }
 
-export async function rephraseKeywords(env, { provider, model, apiKey }, keywords) {
-  const { text } = await callProvider(env, provider, buildRephrasePrompt(keywords), model, apiKey, { webSearch: false });
+export async function rephraseKeywords(env, { provider, model, apiKey, lang = DEFAULT_LANGUAGE }, keywords) {
+  const { text } = await callProvider(env, provider, buildRephrasePrompt(keywords, lang), model, apiKey, { webSearch: false });
   const byIndex = new Map();
   for (const line of text.split("\n")) {
     const m = line.match(/^\s*(\d+)\s*[|:.)]\s*(.+)$/);

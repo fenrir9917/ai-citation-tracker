@@ -47,6 +47,14 @@
   <section class="card">
     <h2>Keywords <span class="muted small">(optional)</span></h2>
     <p class="hint" style="margin-bottom:12px">The questions to ask each AI. Choose where they come from. Every option fills the list below, which you can edit before running.</p>
+    <div class="lang-row">
+      <span class="small"><strong>Question language</strong></span>
+      <div class="seg seg-sm" role="radiogroup" aria-label="Question language">
+        <label><input type="radio" name="qlang" value="en"> English</label>
+        <label><input type="radio" name="qlang" value="id"> Bahasa Indonesia</label>
+      </div>
+      <span class="hint">Used for suggested, scanned and rephrased questions.</span>
+    </div>
     <div class="seg" role="radiogroup" aria-label="Where keywords come from">
       <label><input type="radio" name="ksrc" value="write" checked> ✍️ Write or suggest</label>
       <label><input type="radio" name="ksrc" value="scan"> 🔎 Scan my website</label>
@@ -86,7 +94,7 @@
           <span id="gsc-preview" class="small muted"></span>
         </div>
         <label class="check small"><input type="checkbox" id="gsc-unbranded" checked> Skip searches containing your brand name (those always mention you)</label>
-        <label class="check small"><input type="checkbox" id="gsc-rephrase" checked> Rephrase as questions people would ask an AI (uses one AI call per 25 queries)</label>
+        <label class="check small"><input type="checkbox" id="gsc-rephrase" checked> Rephrase as questions people would ask an AI, in the language chosen above (uses one AI call per 25 queries). Unticked, queries are kept exactly as searched</label>
         <div class="row-gap"><button id="gsc-add" type="button" class="secondary">➕ Add these queries</button><span id="gsc-add-status" class="small muted" role="status"></span></div>
       </div>
     </div>

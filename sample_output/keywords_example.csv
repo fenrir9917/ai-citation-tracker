@@ -1,0 +1,3 @@
+query,providers_tested,providers_citing,providers_not_citing,citation_rate_pct,total_mentions,brand_terms_cited,competitors_seen
+best server virtualization platform for enterprise,2,openai,perplexity,50.0,3,"VMware (2), vSphere (1)","Nutanix (2), Proxmox (1)"
+VMware vs Nutanix which is better for private cloud,1,openai,,100.0,5,VMware (5),Nutanix (1)

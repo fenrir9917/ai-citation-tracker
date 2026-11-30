@@ -118,3 +118,59 @@ test("config: reports server keys only when password-protected", async () => {
   assert.equal(c.passwordRequired, true);
   assert.ok(!JSON.stringify(c).includes('"g"'), "secrets must never be returned");
 });
+
+// ---- region-pinned provider proxy (Durable Object) ----
+import { ProviderProxy } from "../src/worker.js";
+
+function fakeProxyNamespace() {
+  const ns = { gets: [] };
+  ns.idFromName = (name) => ({ name });
+  ns.get = (id, opts) => {
+    ns.gets.push({ name: id.name, opts });
+    const obj = new ProviderProxy({}, {});
+    return { fetch: (url, init) => obj.fetch(new Request(url, init)) };
+  };
+  return ns;
+}
+
+test("proxy: provider calls go through the Durable Object with the region hint", async () => {
+  stubProviders(() => chat("VMware leads."));
+  const ns = fakeProxyNamespace();
+  const { data } = await check({ provider: "openai", query: "q" }, { "X-Provider-Key": "k" },
+    { PROVIDER_PROXY: ns, PROVIDER_REGION: "enam" });
+  assert.equal(data.row.brand_mentioned, true);
+  assert.deepEqual(ns.gets, [{ name: "enam:openai", opts: { locationHint: "enam" } }]);
+  assert.equal(calls[0].init.headers.Authorization, "Bearer k");
+});
+
+test("proxy: defaults to wnam, ignores bad regions, and 'off' calls directly", async () => {
+  stubProviders(() => chat("VMware"));
+  const ns = fakeProxyNamespace();
+  await check({ provider: "gemini", query: "q" }, { "X-Provider-Key": "k" }, { PROVIDER_PROXY: ns, PROVIDER_REGION: "mars" });
+  assert.deepEqual(ns.gets[0].opts, { locationHint: "wnam" });
+  const ns2 = fakeProxyNamespace();
+  await check({ provider: "gemini", query: "q" }, { "X-Provider-Key": "k" }, { PROVIDER_PROXY: ns2, PROVIDER_REGION: "off" });
+  assert.equal(ns2.gets.length, 0);
+});
+
+test("proxy: provider errors inside the Durable Object still become ERROR rows", async () => {
+  stubProviders(() => new Response('{"error":{"message":"User location is not supported for the API use."}}', { status: 400, statusText: "Bad Request" }));
+  const { data } = await check({ provider: "gemini", query: "q" }, { "X-Provider-Key": "k" }, { PROVIDER_PROXY: fakeProxyNamespace() });
+  assert.equal(data.row.brand_mentioned, "ERROR");
+  assert.match(data.row.snippet, /User location is not supported/);
+});
+
+test("where: reports locations and respects the password", async () => {
+  stubProviders(() => new Response("fl=1\ncolo=SJC\nloc=US\n"));
+  const env = { ASSETS, PROVIDER_PROXY: fakeProxyNamespace(), APP_PASSWORD: "pw" };
+  const get = (q = "", h = {}) => worker.fetch(new Request("https://x/api/where" + q, { headers: h }), env);
+  assert.equal((await get()).status, 401);
+  const d = await (await get("?password=pw")).json();
+  assert.equal(d.ai_calls.region, "wnam");
+  assert.equal(d.ai_calls.colo, "SJC");
+  assert.equal(d.ai_calls.country, "US");
+  // the URL password is only accepted on /api/where, not on checks
+  const r = await worker.fetch(new Request("https://x/api/check?password=pw", { method: "POST",
+    headers: { "Content-Type": "application/json", "X-Provider-Key": "k" }, body: JSON.stringify({ ...BRAND, provider: "openai", query: "q" }) }), env);
+  assert.equal(r.status, 401);
+});

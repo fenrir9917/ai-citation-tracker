@@ -30,7 +30,7 @@ export const PROVIDERS = {
     parse: (d) => d.choices[0].message.content,
   },
   gemini: {
-    label: "Gemini (Google)", secret: "GEMINI_API_KEY", defaultModel: "gemini-2.0-flash",
+    label: "Gemini (Google)", secret: "GEMINI_API_KEY", defaultModel: "gemini-3.8-flash",
     url: (model) => `https://generativelanguage.googleapis.com/v1beta/models/${encodeURIComponent(model)}:generateContent`,
     headers: (key) => ({ "x-goog-api-key": key }),
     body: (prompt) => ({ contents: [{ parts: [{ text: prompt }] }] }),

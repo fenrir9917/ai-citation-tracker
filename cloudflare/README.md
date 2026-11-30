@@ -63,6 +63,19 @@ Server-side keys are **only used when `APP_PASSWORD` is set**, and then
 every check needs that password. Without it, anyone who found your URL could
 spend your API credits.
 
+## "User location is not supported" errors
+
+Workers run in the Cloudflare data center nearest the visitor, and some AI
+APIs refuse requests from some regions (Gemini replies `User location is not
+supported for the API use`). To avoid that, the Worker makes every AI call
+from a small Durable Object pinned to one region, set by `PROVIDER_REGION`
+in `wrangler.jsonc` (default `wnam`, western North America). Other options:
+`enam`, `sam`, `weur`, `eeur`, `apac`, `oc`, `afr`, `me`, or `off` to call
+providers directly from the nearest data center.
+
+To see where your page and AI calls actually run, open
+`/api/where?password=<APP_PASSWORD>` (or `/api/where` if no password is set).
+
 ## Develop and test locally
 
 ```bash

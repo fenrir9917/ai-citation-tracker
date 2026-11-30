@@ -4,5 +4,15 @@
   "main": "src/worker.js",
   "compatibility_date": "2025-11-01",
   "assets": { "directory": "./public", "binding": "ASSETS" },
-  "observability": { "enabled": true }
+  "observability": { "enabled": true },
+
+  // AI provider calls are made from a Durable Object in this region, because
+  // some providers (e.g. Gemini) reject requests from some Cloudflare data
+  // centers. Options: wnam, enam, sam, weur, eeur, apac, oc, afr, me, or "off"
+  // to call providers directly from the visitor's nearest data center.
+  "vars": { "PROVIDER_REGION": "wnam" },
+  "durable_objects": {
+    "bindings": [{ "name": "PROVIDER_PROXY", "class_name": "ProviderProxy" }]
+  },
+  "migrations": [{ "tag": "v1", "new_sqlite_classes": ["ProviderProxy"] }]
 }
